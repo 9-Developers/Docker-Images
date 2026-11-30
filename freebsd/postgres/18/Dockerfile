@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/ci-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
 FROM ${FREEBSD_CI_BASE}
 
 ENV HOME=/var/db/postgres

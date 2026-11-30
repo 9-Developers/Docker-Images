@@ -2,17 +2,17 @@
 
 ## Build and verification
 
-- Exception to the FreeBSD release guidance below: `ci-railway` is a Linux
+- Exception to the FreeBSD release guidance below: `debian-railway` is a Linux
   Bookworm image built directly from the official Node image via Linuxulator.
   Use `build-railway` / `push-railway` or the single-image workflow. It has
   independent `BOOKWORM_*` release settings and is outside the aggregate targets.
 
 - These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
-- `Makefile` is the release-settings source of truth; use make targets to pass the image-specific revisions to `ci/images.sh`.
+- `Makefile` is the release-settings source of truth; use make targets to pass the image-specific revisions to `freebsd/images.sh`.
 - Before building, verify the public FreeBSD quarterly package branch and set `CONFIRMED_PKG_QUARTER` to match `PKG_QUARTER`. The public `quarterly` URL rolls forward; this variable is an operator attestation, not a provenance check.
 - Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`); dependent images pull the configured immutable base. `gmake -j 4 build` builds the FreeBSD set against a freshly built base. Builds disable caching.
 - Unprivileged FreeBSD runners use `CONTAINER_TOOL=/usr/local/bin/ci-podman` and `REGISTRY_TOOL=/usr/local/bin/ci-skopeo`. See “Rootful Podman through doas” below; all container operations must share the same rootful storage/auth.
-- Verification lives in Dockerfile `RUN` steps, including `ci/cross/smoke-*.sh` for Rust/Odin/Go/.NET. Those scripts expect fixtures at `/tmp/cross-smoke` inside the build, not the checkout. Cross-target compilation does not prove runtime support; Go and .NET additionally execute native smoke programs.
+- Verification lives in Dockerfile `RUN` steps, including `freebsd/cross/smoke-*.sh` for Rust/Odin/Go/.NET. Those scripts expect fixtures at `/tmp/cross-smoke` inside the build, not the checkout. Cross-target compilation does not prove runtime support; Go and .NET additionally execute native smoke programs.
 - There is no standalone test/lint target. For shell-only edits, `sh -n path/to/script` is a portable syntax check; full verification requires the affected FreeBSD image build.
 
 ### Validation scope and outstanding checks
@@ -23,10 +23,10 @@
 
 ## Shared implementation
 
-- `ci/images.sh` handles build contexts, tags, labels, and publishing. Rust, Odin, Go, and .NET use the repository root as build context to copy `ci/cross`; other images use their Dockerfile directory. Preserve this distinction in direct builds.
-- `ci/cross/build-windows.sh` is shared by Rust/Odin/Go builder stages. Update LLVM-MinGW and LLVM runtime sources together; the script checks an exact LLVM version and installed wrappers depend on `/usr/local/llvm21`.
-- Update the .NET SDK version and both architecture hashes together in `ci/dotnet/10/install-sdk.sh`.
-- `ci/cross-prototype` is investigation material, excluded from the root build context and production make targets. Production helpers and smoke fixtures live in `ci/cross`.
+- `freebsd/images.sh` handles build contexts, tags, labels, and publishing. Rust, Odin, Go, and .NET use the repository root as build context to copy `freebsd/cross`; other images use their Dockerfile directory. Preserve this distinction in direct builds.
+- `freebsd/cross/build-windows.sh` is shared by Rust/Odin/Go builder stages. Update LLVM-MinGW and LLVM runtime sources together; the script checks an exact LLVM version and installed wrappers depend on `/usr/local/llvm21`.
+- Update the .NET SDK version and both architecture hashes together in `freebsd/dotnet/10/install-sdk.sh`.
+- `freebsd/cross-prototype` is investigation material, excluded from the root build context and production make targets. Production helpers and smoke fixtures live in `freebsd/cross`.
 
 ## Publishing and CI
 
@@ -43,11 +43,11 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
 | Image | Release tag pattern | Moving aliases |
 | --- | --- | --- |
-| ci-node | `24-freebsd<version>-<quarter>-r<revision>` | `24`, `24-freebsd<version>` |
-| ci-openjdk | `25-freebsd<version>-<quarter>-r<revision>` | `25`, `25-freebsd<version>` |
-| ci-postgres | `18-freebsd<version>-<quarter>-r<revision>` | `18`, `18-freebsd<version>` |
-| ci-dotnet | `10-freebsd<version>-<quarter>-r<revision>` | `10`, `10-freebsd<version>` |
-| ci-base, ci-go, ci-rust, ci-security, ci-odin | `freebsd<version>-<quarter>-r<revision>` | `freebsd<version>` |
+| freebsd-node | `24-freebsd<version>-<quarter>-r<revision>` | `24`, `24-freebsd<version>` |
+| freebsd-openjdk | `25-freebsd<version>-<quarter>-r<revision>` | `25`, `25-freebsd<version>` |
+| freebsd-postgres | `18-freebsd<version>-<quarter>-r<revision>` | `18`, `18-freebsd<version>` |
+| freebsd-dotnet | `10-freebsd<version>-<quarter>-r<revision>` | `10`, `10-freebsd<version>` |
+| freebsd-base, freebsd-go, freebsd-rust, freebsd-security, freebsd-odin | `freebsd<version>-<quarter>-r<revision>` | `freebsd<version>` |
 
 - Increment the revision for each rebuild in a quarter; pin consuming CI jobs to full release tags or digests.
 - Verify the branch served for your ABI at https://pkg-status.freebsd.org/, rather than inferring it from the date. After rollover, update the quarter and reset the revision to 1. Rebuilding old quarters requires retained packages.
@@ -65,9 +65,9 @@ For a direct Rust build from the repository root, use the base tag matching
 your release settings:
 
 ```sh
-ci-podman build -f ci/rust/Dockerfile \
-  --build-arg 'FREEBSD_CI_BASE=git.9dev.tech/9-developers/ci-base:<base-release-tag>' \
-  -t localhost/ci-rust:cross-test .
+ci-podman build -f freebsd/rust/Dockerfile \
+  --build-arg 'FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:<base-release-tag>' \
+  -t localhost/freebsd-rust:cross-test .
 ```
 
 ## Local release builds
@@ -122,7 +122,7 @@ release of the images with missing tags.
 5. Commit release settings to `main` and invoke **Publish FreeBSD CI images** manually from `main`, or push an individual image tag for a commit on `main`:
 
    ```sh
-   release=ci-rust/$(gmake -s tag-rust)
+   release=freebsd-rust/$(gmake -s tag-rust)
    git tag "$release"
    git push origin "$release"
    ```
@@ -135,9 +135,9 @@ its temporary registry authentication file at the end of the job.
 Run once as root on the runner host, from this checkout:
 
 ```sh
-install -o root -g wheel -m 0755 ci/podman-doas.sh /usr/local/bin/ci-podman
+install -o root -g wheel -m 0755 freebsd/podman-doas.sh /usr/local/bin/ci-podman
 pkg install -y skopeo
-install -o root -g wheel -m 0755 ci/skopeo-doas.sh /usr/local/bin/ci-skopeo
+install -o root -g wheel -m 0755 freebsd/skopeo-doas.sh /usr/local/bin/ci-skopeo
 ```
 
 Add to `/usr/local/etc/doas.conf`, replacing `RUNNER_USER` with the runner account:

@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/ci-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
 FROM ${FREEBSD_CI_BASE}
 
 ENV DOTNET_ROOT=/opt/dotnet \
@@ -11,11 +11,11 @@ RUN pkg update \
     && pkg install -y icu libinotify libunwind krb5 terminfo-db brotli openssl \
     && pkg clean -ay \
     && test -f /usr/local/lib/libssl.so.17
-COPY ci/dotnet/10/install-sdk.sh /tmp/install-sdk.sh
+COPY freebsd/dotnet/10/install-sdk.sh /tmp/install-sdk.sh
 RUN sh /tmp/install-sdk.sh && rm /tmp/install-sdk.sh
 
-COPY ci/cross/smoke/dotnet /tmp/cross-smoke/dotnet
-COPY ci/cross/smoke-dotnet.sh /tmp/cross-smoke/run.sh
+COPY freebsd/cross/smoke/dotnet /tmp/cross-smoke/dotnet
+COPY freebsd/cross/smoke-dotnet.sh /tmp/cross-smoke/run.sh
 RUN sh /tmp/cross-smoke/run.sh \
     && rm -rf /tmp/cross-smoke \
     && dotnet nuget locals all --clear

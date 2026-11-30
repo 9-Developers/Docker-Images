@@ -15,26 +15,26 @@ Packages:
 
 ### FreeBSD images
 
-- **ci-base**: FreeBSD 15.1 image on quarterly ports tree
-- **ci-dotnet**: Provides .NET 10 LTS toolchain
-- **ci-go**: Provides Go toolchain
-- **ci-node**: Provides Node 24 LTS and npm
-- **ci-odin**: Provides Odin from quarterly packages with native FreeBSD, Linux x64/ARM64, and experimental Windows x64 targets
-- **ci-openjdk**: Provides OpenJDK 25 LTS
-- **ci-postgres**: PostgreSQL 18 database service for integration tests
-- **ci-rust**: Provides Rust managed by rustup with native FreeBSD, FreeBSD ARM64, and Linux/Windows x64/ARM64 targets
-- **ci-security**: Provides gitleaks, semgrep, socket, and trivy security scanning
+- **freebsd-base**: FreeBSD 15.1 image on quarterly ports tree
+- **freebsd-dotnet**: Provides .NET 10 LTS toolchain
+- **freebsd-go**: Provides Go toolchain
+- **freebsd-node**: Provides Node 24 LTS and npm
+- **freebsd-odin**: Provides Odin from quarterly packages with native FreeBSD, Linux x64/ARM64, and experimental Windows x64 targets
+- **freebsd-openjdk**: Provides OpenJDK 25 LTS
+- **freebsd-postgres**: PostgreSQL 18 database service for integration tests
+- **freebsd-rust**: Provides Rust managed by rustup with native FreeBSD, FreeBSD ARM64, and Linux/Windows x64/ARM64 targets
+- **freebsd-security**: Provides gitleaks, semgrep, socket, and trivy security scanning
 
 ### Linux images
 
-- **ci-railway**: Railway deployment image with Railway CLI, crane, `psql`, SQLx CLI, Node 24, npm, and rustup-managed Rust on Debian Bookworm
+- **debian-railway**: Railway deployment image with Railway CLI, crane, `psql`, SQLx CLI, Node 24, npm, and rustup-managed Rust on Debian Bookworm
 
 ## Using the images
 
 The FreeBSD images require a native FreeBSD host with rootful Podman configured for
 FreeBSD containers. They do not run in a standard Linux container VM.
 
-Images are published as `git.9dev.tech/9-developers/ci-NAME`. Check
+Use `git.9dev.tech/9-developers/<image>` with an image name from the list above. Check
 [Packages][packages] for available tags and image architectures. Choose an
 immutable release tag or digest for reproducible CI.
 
@@ -44,7 +44,7 @@ with a tag from Packages:
 ```sh
 podman run --rm -it \
   -v "$PWD:/workspace" -w /workspace \
-  'git.9dev.tech/9-developers/ci-go:<tag>' \
+  'git.9dev.tech/9-developers/freebsd-go:<tag>' \
   sh -c 'go build ./...'
 ```
 
@@ -59,7 +59,7 @@ Each image has its own revision in `Makefile`. For a Rust-only change, bump
 **Publish one CI image**, or push an image-specific Git tag:
 
 ```sh
-tag="ci-rust/$(gmake -s tag-rust)"
+tag="freebsd-rust/$(gmake -s tag-rust)"
 git tag "$tag"
 git push origin "$tag"
 ```
@@ -75,18 +75,17 @@ and publishes only missing FreeBSD tags, building base first if its tag is missi
 
 ### Railway deployments on Debian Bookworm
 
-Use `git.9dev.tech/9-developers/ci-railway:bookworm` for Linux jobs that build
+Use `git.9dev.tech/9-developers/debian-railway:bookworm` for Linux jobs that build
 and publish images for Railway. The `:bookworm` alias follows the latest published
-build. To pin a release, use an immutable tag such as `:bookworm-r1` (the first
-release). The PostgreSQL client (`psql`) is included starting with `:bookworm-r3`. Use a
+build. To pin a release, choose a `bookworm-r<revision>` tag from [Packages][packages]. Use a
 `rust-toolchain.toml` to select a Rust release; jobs installing extra toolchains
 need network access and write access to the rustup directories (root by default).
 
-Starting with `:bookworm-r4`, SQLx CLI 0.8.6 supports PostgreSQL with Rustls.
+The image includes `psql` and SQLx CLI 0.8.6 with PostgreSQL and Rustls support.
 Use `sqlx migrate run` for migrations or `cargo sqlx prepare` to generate offline
 query metadata. Supply `DATABASE_URL` at job runtime.
 
-Starting with `:bookworm-r5`, the standalone `tailwindcss` CLI (4.3.3) can
+The standalone `tailwindcss` CLI can
 compile stylesheets containing `@import "tailwindcss";` without a project-local
 npm install. For example: `tailwindcss -i src/style/main.css -o main.css --minify`.
 
@@ -106,8 +105,9 @@ immutable `bookworm-r<revision>` tag before advancing `bookworm`.
 
 ### PostgreSQL in Forgejo Actions
 
-For a containerized `ci-rust` job, use the service name `postgres` as the
-hostname in SQLx's `DATABASE_URL`. No host port mapping is needed.
+Configure the Forgejo runner label `ci-rust` to use
+`git.9dev.tech/9-developers/freebsd-rust:<tag>`. Inside that job, use the service
+name `postgres` as the hostname in SQLx's `DATABASE_URL`. No host port mapping is needed.
 
 ```yaml
 jobs:
@@ -115,7 +115,7 @@ jobs:
     runs-on: ci-rust
     services:
       postgres:
-        image: git.9dev.tech/9-developers/ci-postgres:18-freebsd15.1-2026q4-r3
+        image: git.9dev.tech/9-developers/freebsd-postgres:18-freebsd15.1-2026q4-r3
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
@@ -131,25 +131,25 @@ service container gets an empty cluster. The moving aliases are `18` and
 `18-freebsd15.1`. To publish just this image, run **Publish one CI image**
 from `main` and select `postgres`. This pulls the configured base and pushes
 only Postgres. After publishing, run **Test PostgreSQL service
-from ci-rust** workflow to check DNS, readiness, and an authenticated `SELECT 1`.
+from freebsd-rust** workflow to check DNS, readiness, and an authenticated `SELECT 1`.
 
 ## Cross-compilation
 
-`ci-rust`, `ci-odin`, and `ci-go` include FreeBSD-hosted cross-compilers.
-`ci-dotnet` supports managed cross-publishing through its SDK.
+`freebsd-rust`, `freebsd-odin`, and `freebsd-go` include FreeBSD-hosted cross-compilers.
+`freebsd-dotnet` supports managed cross-publishing through its SDK.
 Native builds remain the default.
 
-| Image     | Cross targets                               | Toolchain                                  |
-| --------- | ------------------------------------------- | ------------------------------------------ |
-| ci-rust   | FreeBSD ARM64                               | Clang/LLD + FreeBSD release sysroot        |
-| ci-rust   | Linux x64/ARM64, GNU libc and musl          | Zig + cargo-zigbuild                       |
-| ci-rust   | Windows x64/ARM64                           | LLVM-MinGW, Rust `windows-gnullvm` targets |
-| ci-odin   | Linux x64/ARM64, GNU libc                   | Odin object generation + Zig linking       |
-| ci-odin   | Windows x64 (experimental)                  | Odin object generation + LLVM-MinGW        |
-| ci-go     | FreeBSD, Linux, Windows x64/ARM64 (pure Go) | Go `GOOS`/`GOARCH`                         |
-| ci-go     | Linux x64/ARM64, GNU libc and musl (cgo)    | Zig                                        |
-| ci-go     | Windows x64/ARM64 (cgo)                     | LLVM-MinGW                                 |
-| ci-dotnet | Linux, Linux-musl, Windows x64/ARM64        | .NET SDK managed publishing                |
+| Image          | Cross targets                               | Toolchain                                  |
+| -------------- | ------------------------------------------- | ------------------------------------------ |
+| freebsd-rust   | FreeBSD ARM64                               | Clang/LLD + FreeBSD release sysroot        |
+| freebsd-rust   | Linux x64/ARM64, GNU libc and musl          | Zig + cargo-zigbuild                       |
+| freebsd-rust   | Windows x64/ARM64                           | LLVM-MinGW, Rust `windows-gnullvm` targets |
+| freebsd-odin   | Linux x64/ARM64, GNU libc                   | Odin object generation + Zig linking       |
+| freebsd-odin   | Windows x64 (experimental)                  | Odin object generation + LLVM-MinGW        |
+| freebsd-go     | FreeBSD, Linux, Windows x64/ARM64 (pure Go) | Go `GOOS`/`GOARCH`                         |
+| freebsd-go     | Linux x64/ARM64, GNU libc and musl (cgo)    | Zig                                        |
+| freebsd-go     | Windows x64/ARM64 (cgo)                     | LLVM-MinGW                                 |
+| freebsd-dotnet | Linux, Linux-musl, Windows x64/ARM64        | .NET SDK managed publishing                |
 
 Cross-build checks do not establish runtime compatibility; test generated
 binaries on their destination platforms. Odin Windows support is experimental.
@@ -205,7 +205,7 @@ points, sanitizers, and LTO require project-specific linking.
 
 ### Go
 
-`ci-go` installs Go from the quarterly package repository. Pure-Go cross-builds
+`freebsd-go` installs Go from the quarterly package repository. Pure-Go cross-builds
 need no external linker:
 
 ```sh
@@ -227,7 +227,7 @@ Linux targets accept `amd64` or `arm64` with either `gnu` or `musl`.
 
 ### C# / .NET 10
 
-`ci-dotnet` includes .NET 10 LTS using the community-maintained
+`freebsd-dotnet` includes .NET 10 LTS using the community-maintained
 [FreeBSD SDK](https://github.com/sec/dotnet-core-freebsd-source-build).
 
 ```sh

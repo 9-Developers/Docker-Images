@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/ci-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
 
 FROM ${FREEBSD_CI_BASE} AS windows-toolchain
 
@@ -6,7 +6,7 @@ ARG CROSS_BUILD_JOBS=6
 RUN pkg update \
     && pkg install -y llvm21 cmake-core ninja gmake autoconf automake libtool pkgconf \
     && pkg clean -ay
-COPY ci/cross/build-windows.sh /tmp/build-windows.sh
+COPY freebsd/cross/build-windows.sh /tmp/build-windows.sh
 RUN sh /tmp/build-windows.sh
 
 FROM ${FREEBSD_CI_BASE}
@@ -22,7 +22,7 @@ RUN pkg update \
     && pkg clean -ay
 
 COPY --from=windows-toolchain /opt/llvm-mingw /opt/llvm-mingw
-COPY ci/rust/install-freebsd-arm64.sh /tmp/install-freebsd-arm64.sh
+COPY freebsd/rust/install-freebsd-arm64.sh /tmp/install-freebsd-arm64.sh
 RUN sh /tmp/install-freebsd-arm64.sh "$FREEBSD_VERSION" && rm /tmp/install-freebsd-arm64.sh
 
 # Target-specific settings keep native FreeBSD builds on their native toolchain.
@@ -48,8 +48,8 @@ RUN rustup-init -y \
         x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
         x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm
 
-COPY ci/cross/smoke/rust /tmp/cross-smoke/rust
-COPY ci/cross/smoke-rust.sh /tmp/cross-smoke/run.sh
+COPY freebsd/cross/smoke/rust /tmp/cross-smoke/rust
+COPY freebsd/cross/smoke-rust.sh /tmp/cross-smoke/run.sh
 RUN sh /tmp/cross-smoke/run.sh \
     && rm -rf /tmp/cross-smoke /root/.cache/zig /root/.cache/cargo-zigbuild
 

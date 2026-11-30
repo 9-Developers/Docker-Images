@@ -1,7 +1,8 @@
 # Cross-compilation investigation
 
-These are temporary, locally tagged FreeBSD prototypes. They use the existing
-`ci-rust:freebsd15.1-2026q4-r2` image and do not publish images.
+These are temporary, locally tagged FreeBSD prototypes. They pin the original
+`ci-rust:freebsd15.1-2026q4-r2` release from before the cross-toolchains were
+added to the production Rust image.
 
 ## Results
 
@@ -50,13 +51,13 @@ toolchain into the final image, retaining the same LLVM package paths.
 From the repository root on FreeBSD:
 
 ```sh
-ci-podman build --pull=never -t localhost/ci-cross-prototype:investigation ci/cross-prototype
+ci-podman build --pull=never -t localhost/freebsd-cross-prototype:investigation freebsd/cross-prototype
 ci-podman run --name ci-cross-linux-prototype \
-  -v "$PWD/ci/cross-prototype:/prototype:ro" \
-  localhost/ci-cross-prototype:investigation sh /prototype/linux-smoke.sh
+  -v "$PWD/freebsd/cross-prototype:/prototype:ro" \
+  localhost/freebsd-cross-prototype:investigation sh /prototype/linux-smoke.sh
 ci-podman run --name ci-cross-windows-prototype \
-  -v "$PWD/ci/cross-prototype:/prototype:ro" \
-  localhost/ci-cross-prototype:investigation \
+  -v "$PWD/freebsd/cross-prototype:/prototype:ro" \
+  localhost/freebsd-cross-prototype:investigation \
   sh -c 'sh /prototype/windows-toolchain.sh && sh /prototype/windows-smoke.sh'
 ```
 

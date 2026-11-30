@@ -35,29 +35,29 @@ help:
 	@echo "check-tools: verify Podman and Skopeo access"
 	@echo "push-NAME: build and publish one image"
 	@echo "login: authenticate using REGISTRY_USER and REGISTRY_TOKEN"
-	@echo "Images: $(IMAGES)"
+	@echo "Names for build-NAME, push-NAME, and tag-NAME: $(IMAGES)"
 	@echo "tag-NAME: print the configured release tag for one image"
 	@echo "Set CONFIRMED_PKG_QUARTER=$(PKG_QUARTER) after verifying the public package branch."
 railway-tag: tag-railway
 $(addprefix tag-,$(IMAGES)): tag-%:
-	@sh ci/images.sh tag $*
+	@sh freebsd/images.sh tag $*
 login:
-	@sh ci/images.sh login
+	@sh freebsd/images.sh login
 check-tools:
-	@sh ci/images.sh check-tools
+	@sh freebsd/images.sh check-tools
 build:
 	@$(MAKE) BASE_TARGET=build-base $(addprefix build-,$(FREEBSD_IMAGES))
 BASE_TARGET = pull-base
 pull-base:
-	@sh ci/images.sh pull-base
+	@sh freebsd/images.sh pull-base
 build-railway:
-	@sh ci/images.sh build railway
+	@sh freebsd/images.sh build railway
 build-base:
-	@sh ci/images.sh build base
+	@sh freebsd/images.sh build base
 $(addprefix build-,$(filter-out base,$(FREEBSD_IMAGES))): $(BASE_TARGET)
-	@sh ci/images.sh build $(@:build-%=%)
+	@sh freebsd/images.sh build $(@:build-%=%)
 publish:
-	@set -eu; missing=$$(sh ci/images.sh missing $(FREEBSD_IMAGES)); \
+	@set -eu; missing=$$(sh freebsd/images.sh missing $(FREEBSD_IMAGES)); \
 	test -n "$$missing" || exit 0; \
 	base_target=pull-base; \
 	for image in $$missing; do \
@@ -66,9 +66,9 @@ publish:
 	$(MAKE) BASE_TARGET=$$base_target PENDING_IMAGES="$$missing" publish-selected
 .PHONY: publish-selected
 publish-selected: $(addprefix build-,$(PENDING_IMAGES))
-	@sh ci/images.sh publish $(PENDING_IMAGES)
+	@sh freebsd/images.sh publish $(PENDING_IMAGES)
 publish-existing: check-tools
-	@set -eu; missing=$$(sh ci/images.sh missing $(FREEBSD_IMAGES)); \
-	test -n "$$missing" || exit 0; sh ci/images.sh publish $$missing
+	@set -eu; missing=$$(sh freebsd/images.sh missing $(FREEBSD_IMAGES)); \
+	test -n "$$missing" || exit 0; sh freebsd/images.sh publish $$missing
 $(addprefix push-,$(IMAGES)): push-%: build-%
-	@sh ci/images.sh publish $*
+	@sh freebsd/images.sh publish $*

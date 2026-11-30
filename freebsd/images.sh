@@ -9,7 +9,13 @@ freebsd=${FREEBSD_VERSION:-15.1}
 quarter=${PKG_QUARTER:-2026q4}
 source_url=https://git.9dev.tech/9-Developers/Docker-Images
 
-image() { printf '%s/%s/ci-%s' "$registry" "$owner" "$1"; }
+image() {
+	case "$1" in
+	railway) repository=debian-railway ;;
+	*) repository=freebsd-$1 ;;
+	esac
+	printf '%s/%s/%s' "$registry" "$owner" "$repository"
+}
 revision() {
 	case "$1" in
 	base) echo "${BASE_REVISION:?}" ;;
@@ -106,7 +112,7 @@ build)
 	validate "$name"
 	case "$name" in
 	railway)
-		context=ci/railway
+		context=linux/railway
 		set -- --os linux --pull=always --volume "$(sysctl -n compat.linux.emul_path)/proc:/proc:ro" --build-arg "NODE_MAJOR=$BOOKWORM_NODE_MAJOR"
 		;;
 	base)
@@ -114,12 +120,12 @@ build)
 		"$tool" pull "$upstream"
 		digest=$("$tool" image inspect --format '{{index .RepoDigests 0}}' "$upstream")
 		base=$digest
-		context=ci/base
+		context=freebsd/base
 		;;
 	node | openjdk | postgres | rust | security | odin | go | dotnet)
 		base=$(image base):$(version base)
 		digest=$("$tool" image inspect --format '{{index .Labels "tech.9dev.freebsd.upstream-digest"}}' "$base")
-		context=ci/$name
+		context=freebsd/$name
 		case "$name" in node) context=$context/24 ;; openjdk) context=$context/25 ;; postgres) context=$context/18 ;; dotnet) context=$context/10 ;; esac
 		;;
 	*)
@@ -136,7 +142,7 @@ build)
 	if [ "$name" = rust ]; then
 		set -- "$@" --build-arg "FREEBSD_VERSION=$freebsd"
 	fi
-	# Language images share cross-toolchain sources and smoke tests under ci/cross.
+	# Language images share cross-toolchain sources and smoke tests under freebsd/cross.
 	case "$name" in rust | odin | go | dotnet) context=. ;; esac
 	"$tool" build --no-cache "$@" \
 		--file "$dockerfile" \
