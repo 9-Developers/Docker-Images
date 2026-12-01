@@ -60,7 +60,7 @@ it does not publish a release.
 
 On a FreeBSD/amd64 runner, install `emulators/qemu-user-static` and register
 `qemu-aarch64-static` as a FreeBSD ARM64 interpreter. Follow the AARCH64
-example in [binmiscctl(8)](https://man.freebsd.org/binmiscctl(8)) with
+example in [binmiscctl(8)](<https://man.freebsd.org/binmiscctl(8)>) with
 `--pre-open`. To let the emulated shell launch other programs, the target
 mounts `/usr/local/bin/qemu-aarch64-static` read-only at the same path inside
 the jail. If your registered interpreter uses a different path, set
@@ -71,8 +71,6 @@ From the repository root, using the runner's wrappers:
 ```sh
 export CONTAINER_TOOL=/usr/local/bin/ci-podman
 export REGISTRY_TOOL=/usr/local/bin/ci-skopeo
-# Check the aarch64 quarterly branch at https://pkg-status.freebsd.org/ first.
-export CONFIRMED_PKG_QUARTER='<verified-quarter>'
 gmake check-tools
 gmake build-base-arm64
 ```
@@ -144,7 +142,7 @@ jobs:
     runs-on: ci-rust
     services:
       postgres:
-        image: git.9dev.tech/9-developers/freebsd-postgres:18-freebsd15.1-2026q4-r3
+        image: git.9dev.tech/9-developers/freebsd-postgres:18-freebsd15.1-r3
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci

@@ -31,7 +31,6 @@ jobs:
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo
-      CONFIRMED_PKG_QUARTER: ${{ vars.CONFIRMED_PKG_QUARTER }}
     steps:
       - name: Checkout
         shell: sh

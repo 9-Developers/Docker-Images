@@ -9,7 +9,6 @@
 
 - These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
 - `Makefile` is the release-settings source of truth; use make targets to pass the image-specific revisions to `freebsd/images.sh`.
-- Before building, verify the public FreeBSD quarterly package branch and set `CONFIRMED_PKG_QUARTER` to match `PKG_QUARTER`. The public `quarterly` URL rolls forward; this variable is an operator attestation, not a provenance check.
 - Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`); dependent images pull the configured immutable base. `gmake -j 4 build` builds the FreeBSD set against a freshly built base. Builds disable caching.
 - Unprivileged FreeBSD runners use `CONTAINER_TOOL=/usr/local/bin/ci-podman` and `REGISTRY_TOOL=/usr/local/bin/ci-skopeo`. See “Rootful Podman through doas” below; all container operations must share the same rootful storage/auth.
 - Verification lives in Dockerfile `RUN` steps, including `freebsd/cross/smoke-*.sh` for Rust/Odin/Go/.NET. Those scripts expect fixtures at `/tmp/cross-smoke` inside the build, not the checkout. Cross-target compilation does not prove runtime support; Go and .NET additionally execute native smoke programs.
@@ -35,7 +34,7 @@
 - `.forgejo/workflows/publish.yml` runs on a FreeBSD host, serializes publication, and verifies image-specific Git tags against `gmake tag-NAME`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
 - `.forgejo/workflows/publish-one.yml` shares the bulk publisher's concurrency group. Keep both workflows' image choices in sync with `IMAGES` in the Makefile.
 
-## Releases and quarterly packages
+## FreeBSD release tags
 
 Read current release values from `Makefile` or `gmake tag-NAME`. Examples below use
 placeholders rather than tracking published revisions. Available published tags
@@ -43,16 +42,15 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
 | Image | Release tag pattern | Moving aliases |
 | --- | --- | --- |
-| freebsd-node | `24-freebsd<version>-<quarter>-r<revision>` | `24`, `24-freebsd<version>` |
-| freebsd-openjdk | `25-freebsd<version>-<quarter>-r<revision>` | `25`, `25-freebsd<version>` |
-| freebsd-postgres | `18-freebsd<version>-<quarter>-r<revision>` | `18`, `18-freebsd<version>` |
-| freebsd-dotnet | `10-freebsd<version>-<quarter>-r<revision>` | `10`, `10-freebsd<version>` |
-| freebsd-base, freebsd-go, freebsd-rust, freebsd-security, freebsd-odin | `freebsd<version>-<quarter>-r<revision>` | `freebsd<version>` |
+| freebsd-node | `24-freebsd<version>-r<revision>` | `24`, `24-freebsd<version>` |
+| freebsd-openjdk | `25-freebsd<version>-r<revision>` | `25`, `25-freebsd<version>` |
+| freebsd-postgres | `18-freebsd<version>-r<revision>` | `18`, `18-freebsd<version>` |
+| freebsd-dotnet | `10-freebsd<version>-r<revision>` | `10`, `10-freebsd<version>` |
+| freebsd-base, freebsd-go, freebsd-rust, freebsd-security, freebsd-odin | `freebsd<version>-r<revision>` | `freebsd<version>` |
 
-- Increment the revision for each rebuild in a quarter; pin consuming CI jobs to full release tags or digests.
-- Verify the branch served for your ABI at https://pkg-status.freebsd.org/, rather than inferring it from the date. After rollover, update the quarter and reset the revision to 1. Rebuilding old quarters requires retained packages.
-- The upstream OS image is independently selected from `ghcr.io/freebsd/freebsd-toolchain` by FreeBSD release, refreshed, and resolved to a digest. The base explicitly configures public quarterly packages and upgrades inherited packages before installing more.
-- OCI labels record source commit, release, creation time, package quarter, and upstream base digest. `/usr/local/share/ci-packages.txt` records installed FreeBSD packages. npm, rustup, and source-built tools have independent versions; public packages can change during builds, so these are not bit-for-bit reproducible snapshots.
+- For each image and FreeBSD version, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
+- The base pulls `ghcr.io/freebsd/freebsd-toolchain` by FreeBSD release and pins the resolved digest for the build. It uses FreeBSD's rolling `quarterly` package repository and upgrades inherited packages before installing more.
+- OCI labels record the source repository and commit, release tag, creation time, and upstream base digest. `/usr/local/share/ci-packages.txt` records installed FreeBSD packages. npm, rustup, and source-built tools have independent versions; public packages can change during builds, so these are not bit-for-bit reproducible snapshots.
 
 ## Toolchain maintenance
 
@@ -74,12 +72,11 @@ ci-podman build -f freebsd/rust/Dockerfile \
 
 The host needs Git, GNU make, native rootful Podman configured for FreeBSD
 containers, and Skopeo for remote-only release-tag checks. After installing the
-wrappers below and verifying the quarterly branch:
+wrappers below:
 
 ```sh
 export CONTAINER_TOOL=/usr/local/bin/ci-podman
 export REGISTRY_TOOL=/usr/local/bin/ci-skopeo
-export CONFIRMED_PKG_QUARTER='<verified-quarter>'
 gmake check-tools
 gmake -j 4 build
 # Or build one image against its published base:
@@ -118,8 +115,7 @@ release of the images with missing tags.
 
 2. Give the runner account access to Git, GNU make, standard shell utilities, and the privileged container wrappers below. Builds execute directly on that FreeBSD host.
 3. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
-4. After checking public package status, set the Actions variable `CONFIRMED_PKG_QUARTER` to match the Makefile. Recheck before each release.
-5. Commit release settings to `main` and invoke **Publish FreeBSD CI images** manually from `main`, or push an individual image tag for a commit on `main`:
+4. Commit release settings to `main` and invoke **Publish FreeBSD CI images** manually from `main`, or push an individual image tag for a commit on `main`:
 
    ```sh
    release=freebsd-rust/$(gmake -s tag-rust)

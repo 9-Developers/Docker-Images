@@ -3,7 +3,6 @@ FROM ${FREEBSD_BASE}
 
 LABEL org.opencontainers.image.source="https://git.9dev.tech/9-Developers/Docker-Images"
 
-# This endpoint rolls forward; the publisher confirms the quarter at build time.
 RUN mkdir -p /usr/local/etc/pkg/repos \
     && printf 'REPOS_DIR = ["/usr/local/etc/pkg/repos"];\n' >> /usr/local/etc/pkg.conf \
     && rm -f /usr/local/etc/pkg/repos/*.conf \
