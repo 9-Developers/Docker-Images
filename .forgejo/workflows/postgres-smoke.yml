@@ -3,7 +3,7 @@ on: workflow_dispatch
 
 jobs:
   smoke:
-    runs-on: ci-rust
+    runs-on: "rust/freebsd/amd64"
 
     env:
       DATABASE_URL: postgres://ci:ci@postgres:5432/app_test
