@@ -125,6 +125,13 @@ build)
 			platform=freebsd/arm64
 			ref=localhost/freebsd-base:arm64-test
 			set -- --platform "$platform"
+			qemu_volume=
+			if [ "$(uname -m)" = amd64 ]; then
+				# QEMU re-execs itself by path when the emulated shell launches a program.
+				qemu=${QEMU_AARCH64_STATIC:-/usr/local/bin/qemu-aarch64-static}
+				qemu_volume="--volume=$qemu:$qemu:ro"
+				set -- "$@" "$qemu_volume"
+			fi
 			# Keep the native upstream tag in Podman's store. Pin the copied ARM64 manifest.
 			local_repo=localhost/freebsd-toolchain
 			digest_file=$(mktemp)
@@ -133,8 +140,8 @@ build)
 				--digestfile "$digest_file" "docker://$upstream" "containers-storage:$local_repo:$freebsd-arm64"
 			digest=$(cat "$digest_file")
 			base=$local_repo@$digest
-			"$tool" run --rm --pull=never "$@" "$base" /bin/sh -c ':' || {
-				echo "Cannot run the FreeBSD ARM64 shell. On amd64, check the jail's QEMU bsd-user interpreter." >&2
+			"$tool" run --rm --pull=never "$@" "$base" /bin/sh -c '/bin/ls -d /' >/dev/null || {
+				echo "Cannot run /bin/ls from the FreeBSD ARM64 shell. On amd64, check the registered QEMU interpreter and its mount." >&2
 				exit 1
 			}
 		else
@@ -180,7 +187,8 @@ build)
 			exit 1
 		fi
 		expected_abi=FreeBSD:${freebsd%%.*}:aarch64
-		abi=$("$tool" run --rm --pull=never --platform "$platform" "$ref" /bin/sh -c 'pkg config ABI')
+		abi=$("$tool" run --rm --pull=never --platform "$platform" ${qemu_volume:+"$qemu_volume"} \
+			"$ref" /bin/sh -c 'pkg config ABI')
 		if [ "$abi" != "$expected_abi" ]; then
 			echo "Expected pkg ABI $expected_abi, found $abi" >&2
 			exit 1

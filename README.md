@@ -61,7 +61,10 @@ it does not publish a release.
 On a FreeBSD/amd64 runner, install `emulators/qemu-user-static` and register
 `qemu-aarch64-static` as a FreeBSD ARM64 interpreter. Follow the AARCH64
 example in [binmiscctl(8)](https://man.freebsd.org/binmiscctl(8)) with
-`--pre-open` so the interpreter is available inside build jails.
+`--pre-open`. To let the emulated shell launch other programs, the target
+mounts `/usr/local/bin/qemu-aarch64-static` read-only at the same path inside
+the jail. If your registered interpreter uses a different path, set
+`QEMU_AARCH64_STATIC` to that absolute path.
 
 From the repository root, using the runner's wrappers:
 
@@ -74,7 +77,7 @@ gmake check-tools
 gmake build-base-arm64
 ```
 
-The target runs the upstream ARM64 `/bin/sh` before building. On success it
+The target runs `/bin/ls` from the upstream ARM64 shell before building. On success it
 prints the finished image's `freebsd/arm64` platform and `pkg` ABI (for
 FreeBSD 15, `FreeBSD:15:aarch64`).
 
