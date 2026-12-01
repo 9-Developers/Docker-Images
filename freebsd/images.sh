@@ -108,8 +108,12 @@ login)
 	printf '%s' "$REGISTRY_TOKEN" | "$tool" login "$registry" --username "$REGISTRY_USER" --password-stdin
 	;;
 build)
-	name=$1
+	target=$1
+	name=$target
+	if [ "$target" = base-arm64 ]; then name=base; fi
 	validate "$name"
+	ref=$(image "$name"):$(version "$name")
+	set --
 	case "$name" in
 	railway)
 		context=linux/railway
@@ -117,9 +121,27 @@ build)
 		;;
 	base)
 		upstream=ghcr.io/freebsd/freebsd-toolchain:$freebsd
-		"$tool" pull "$upstream"
-		digest=$("$tool" image inspect --format '{{index .RepoDigests 0}}' "$upstream")
-		base=$digest
+		if [ "$target" = base-arm64 ]; then
+			platform=freebsd/arm64
+			ref=localhost/freebsd-base:arm64-test
+			set -- --platform "$platform"
+			# Keep the native upstream tag in Podman's store. Pin the copied ARM64 manifest.
+			local_repo=localhost/freebsd-toolchain
+			digest_file=$(mktemp)
+			trap 'rm -f "$digest_file"' EXIT
+			"$registry_tool" --override-os freebsd --override-arch arm64 copy --preserve-digests \
+				--digestfile "$digest_file" "docker://$upstream" "containers-storage:$local_repo:$freebsd-arm64"
+			digest=$(cat "$digest_file")
+			base=$local_repo@$digest
+			"$tool" run --rm --pull=never "$@" "$base" /bin/sh -c ':' || {
+				echo "Cannot run the FreeBSD ARM64 shell. On amd64, check the jail's QEMU bsd-user interpreter." >&2
+				exit 1
+			}
+		else
+			"$tool" pull "$upstream"
+			digest=$("$tool" image inspect --format '{{index .RepoDigests 0}}' "$upstream")
+			base=$digest
+		fi
 		context=freebsd/base
 		;;
 	node | openjdk | postgres | rust | security | odin | go | dotnet)
@@ -134,7 +156,7 @@ build)
 		;;
 	esac
 	if [ "$name" != railway ]; then
-		set -- --pull=never --build-arg "FREEBSD_BASE=$base" --build-arg "FREEBSD_CI_BASE=$base" \
+		set -- "$@" --pull=never --build-arg "FREEBSD_BASE=$base" --build-arg "FREEBSD_CI_BASE=$base" \
 			--label "tech.9dev.freebsd.upstream-digest=${digest##*@}" \
 			--label "tech.9dev.freebsd.package-quarter=$quarter"
 	fi
@@ -150,7 +172,21 @@ build)
 		--label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
 		--label "org.opencontainers.image.version=$(version "$name")" \
 		--label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-		--tag "$(image "$name"):$(version "$name")" "$context"
+		--tag "$ref" "$context"
+	if [ "$target" = base-arm64 ]; then
+		actual_platform=$("$tool" image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")
+		if [ "$actual_platform" != "$platform" ]; then
+			echo "Expected $ref to be $platform, found $actual_platform" >&2
+			exit 1
+		fi
+		expected_abi=FreeBSD:${freebsd%%.*}:aarch64
+		abi=$("$tool" run --rm --pull=never --platform "$platform" "$ref" /bin/sh -c 'pkg config ABI')
+		if [ "$abi" != "$expected_abi" ]; then
+			echo "Expected pkg ABI $expected_abi, found $abi" >&2
+			exit 1
+		fi
+		printf 'Verified %s: platform=%s, pkg ABI=%s\n' "$ref" "$actual_platform" "$abi"
+	fi
 	;;
 missing | publish)
 	# Check every tag before pushing; fail closed on auth/network errors.

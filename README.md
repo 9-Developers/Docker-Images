@@ -52,6 +52,32 @@ The language examples below run inside the selected image with your project as
 the working directory. Cross-compilation targets describe the generated
 binaries, not the host architectures on which the container can run.
 
+### Testing the ARM64 base image
+
+`gmake build-base-arm64` builds `localhost/freebsd-base:arm64-test` in the
+runner's rootful Podman storage. This is a local test of `freebsd-base` only;
+it does not publish a release.
+
+On a FreeBSD/amd64 runner, install `emulators/qemu-user-static` and register
+`qemu-aarch64-static` as a FreeBSD ARM64 interpreter. Follow the AARCH64
+example in [binmiscctl(8)](https://man.freebsd.org/binmiscctl(8)) with
+`--pre-open` so the interpreter is available inside build jails.
+
+From the repository root, using the runner's wrappers:
+
+```sh
+export CONTAINER_TOOL=/usr/local/bin/ci-podman
+export REGISTRY_TOOL=/usr/local/bin/ci-skopeo
+# Check the aarch64 quarterly branch at https://pkg-status.freebsd.org/ first.
+export CONFIRMED_PKG_QUARTER='<verified-quarter>'
+gmake check-tools
+gmake build-base-arm64
+```
+
+The target runs the upstream ARM64 `/bin/sh` before building. On success it
+prints the finished image's `freebsd/arm64` platform and `pkg` ABI (for
+FreeBSD 15, `FreeBSD:15:aarch64`).
+
 ### Publishing a FreeBSD image
 
 Each image has its own revision in `Makefile`. For a Rust-only change, bump

@@ -23,12 +23,13 @@ export BOOKWORM_NODE_MAJOR BOOKWORM_REVISION
 FREEBSD_IMAGES = base dotnet go node odin openjdk postgres rust security
 IMAGES = $(FREEBSD_IMAGES) railway
 
-.PHONY: all help railway-tag login check-tools build pull-base publish publish-existing $(addprefix tag-,$(IMAGES)) $(addprefix build-,$(IMAGES)) $(addprefix push-,$(IMAGES))
+.PHONY: all help railway-tag login check-tools build build-base-arm64 pull-base publish publish-existing $(addprefix tag-,$(IMAGES)) $(addprefix build-,$(IMAGES)) $(addprefix push-,$(IMAGES))
 all: build
 help:
 	@echo "Use gmake on FreeBSD (GNU make required)."
 	@echo "build / publish / publish-existing operate on the FreeBSD release"
 	@echo "build-NAME: build one image (railway builds directly from Debian-based Node)"
+	@echo "build-base-arm64: build and test freebsd-base for freebsd/arm64 locally"
 	@echo "railway-tag: print the configured Railway release tag"
 	@echo "publish: build and publish missing FreeBSD release tags and their aliases"
 	@echo "publish-existing: publish missing FreeBSD tags from already-built local images"
@@ -54,6 +55,8 @@ build-railway:
 	@sh freebsd/images.sh build railway
 build-base:
 	@sh freebsd/images.sh build base
+build-base-arm64:
+	@sh freebsd/images.sh build base-arm64
 $(addprefix build-,$(filter-out base,$(FREEBSD_IMAGES))): $(BASE_TARGET)
 	@sh freebsd/images.sh build $(@:build-%=%)
 publish:
