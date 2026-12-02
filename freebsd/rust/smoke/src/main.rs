@@ -4,6 +4,6 @@ unsafe extern "C" {
 
 fn main() {
     assert_eq!(unsafe { answer() }, 42);
-    let handle = std::thread::spawn(|| String::from("cross compilation works"));
+    let handle = std::thread::spawn(|| String::from("rust smoke ok"));
     println!("{}", handle.join().unwrap());
 }

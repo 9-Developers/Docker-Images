@@ -19,10 +19,10 @@ Packages:
 - `dotnet:10-freebsd15.1`: .NET 10 LTS toolchain
 - `go:1-freebsd15.1`: Go 1.x toolchain
 - `node:24-freebsd15.1`: Node 24 LTS and npm
-- `odin:dev-2026-10-freebsd15.1`: Odin `dev-2026-10` and `odinfmt`, with native FreeBSD, Linux x64/ARM64, and experimental Windows x64 targets
+- `odin:dev-2026-10-freebsd15.1`: Odin `dev-2026-10` and `odinfmt`
 - `openjdk:25-freebsd15.1`: OpenJDK 25 LTS
 - `postgres:18-freebsd15.1`: PostgreSQL 18 database service for integration tests
-- `rust:1-freebsd15.1`: Rust 1.x managed by rustup with native FreeBSD, FreeBSD ARM64, and Linux/Windows x64/ARM64 targets
+- `rust:1-freebsd15.1`: Rust 1.x managed by rustup
 - `security:freebsd15.1`: gitleaks, semgrep, socket, and trivy security scanning
 
 ### Linux images
@@ -48,13 +48,13 @@ For example, build a Go project as root on either FreeBSD architecture:
 ```sh
 podman run --rm -it \
   -v "$PWD:/workspace" -w /workspace \
-  git.9dev.tech/9-developers/go:1-freebsd15.1-r1 \
+  git.9dev.tech/9-developers/go:1-freebsd15.1-r2 \
   sh -c 'go build ./...'
 ```
 
-The language examples below run inside the selected image with your project as
-the working directory. Cross-compilation targets describe the generated
-binaries, not the host architectures on which the container can run.
+For multi-platform applications, build and test each artifact on a runner
+matching its target OS and architecture. For example, run the Go command
+above on FreeBSD/amd64 for an amd64 artifact and on FreeBSD/arm64 for arm64.
 
 ### Testing the ARM64 base image
 
@@ -174,103 +174,15 @@ from `main` and select `postgres`. This pulls the configured base and pushes
 only Postgres. After publishing, run **Test PostgreSQL service from Rust on FreeBSD**
 to check DNS, readiness, and an authenticated `SELECT 1` against the moving alias.
 
-## Cross-compilation
+## Native application builds
 
-The FreeBSD variants of `rust`, `odin`, and `go` include cross-compilers.
-The FreeBSD `dotnet` image supports managed cross-publishing through its SDK.
-Native builds remain the default.
+From the project directory in the corresponding FreeBSD image, use
+`cargo build --release`, `odin build .`, or `go build ./...`.
 
-| Image    | Cross targets                               | Toolchain                                  |
-| -------- | ------------------------------------------- | ------------------------------------------ |
-| `rust`   | FreeBSD ARM64                               | Clang/LLD + FreeBSD release sysroot        |
-| `rust`   | Linux x64/ARM64, GNU libc and musl          | Zig + cargo-zigbuild                       |
-| `rust`   | Windows x64/ARM64                           | LLVM-MinGW, Rust `windows-gnullvm` targets |
-| `odin`   | Linux x64/ARM64, GNU libc                   | Odin object generation + Zig linking       |
-| `odin`   | Windows x64 (experimental)                  | Odin object generation + LLVM-MinGW        |
-| `go`     | FreeBSD, Linux, Windows x64/ARM64 (pure Go) | Go `GOOS`/`GOARCH`                         |
-| `go`     | Linux x64/ARM64, GNU libc and musl (cgo)    | Zig                                        |
-| `go`     | Windows x64/ARM64 (cgo)                     | LLVM-MinGW                                 |
-| `dotnet` | Linux, Linux-musl, Windows x64/ARM64        | .NET SDK managed publishing                |
-
-Cross-build checks do not establish runtime compatibility; test generated
-binaries on their destination platforms. Odin Windows support is experimental.
-
-Cross-compilers do not supply every third-party native dependency. Libraries
-such as OpenSSL, including libraries used through cgo or P/Invoke, must be
-provided for the destination OS and CPU. FreeBSD libraries cannot be linked
-into Linux or Windows binaries.
-
-### Rust
-
-```sh
-cargo build --release --target aarch64-unknown-freebsd
-cargo zigbuild --release --target x86_64-unknown-linux-gnu
-cargo zigbuild --release --target aarch64-unknown-linux-gnu
-cargo zigbuild --release --target x86_64-unknown-linux-musl
-cargo zigbuild --release --target aarch64-unknown-linux-musl
-cargo build --release --target x86_64-pc-windows-gnullvm
-cargo build --release --target aarch64-pc-windows-gnullvm
-```
-
-The FreeBSD ARM64 target includes FreeBSD 15.1 base headers and libraries.
-Copy the executable from `target/aarch64-unknown-freebsd/release/` to an ARM64
-FreeBSD system to run it. If you link additional shared libraries from ports,
-you also need their ARM64 versions on the test system.
-
-Windows linker, C/C++ compiler, and archiver settings are scoped to those target
-triples. The Windows runtime is UCRT; use Windows 10/11 as the deployment baseline.
-Linux musl is the option for static binaries. GNU targets use Zig's default glibc
-baseline; select a particular baseline with, for example,
-`--target aarch64-unknown-linux-gnu.2.28`.
-
-### Odin
-
-Pin `odin:dev-2026-10-freebsd15.1-r1` to select an exact compiler and formatter
+Pin `odin:dev-2026-10-freebsd15.1-r2` to select an exact compiler and formatter
 build. The `odin:freebsd15.1` alias follows compiler updates. To format a file
 to stdout, run `odinfmt -stdin < main.odin`. The formatter's source commit is
 listed in `/usr/local/share/ci-odin-toolchain.txt`.
-
-Generate one object, then link it with the supplied helper:
-
-```sh
-odin build . -target:linux_amd64 -build-mode:obj -use-single-module -out:app.o
-odin-cross-link linux-amd64 app.o app
-
-odin build . -target:linux_arm64 -build-mode:obj -use-single-module -out:app-arm64.o
-odin-cross-link linux-arm64 app-arm64.o app-arm64
-
-odin build . -target:windows_amd64 -windows-sdk-root:/opt/llvm-mingw \
-  -build-mode:obj -use-single-module -out:app-windows.o
-odin-cross-link windows-amd64 app-windows.o app.exe
-```
-
-`odin-cross-link TARGET OBJECT OUTPUT [flags...]` supplies basic runtime libraries.
-Pass additional target-specific libraries and search paths after the output
-argument, for example `-L/path/to/target/lib -lfoo`. It does not resolve arbitrary
-foreign libraries automatically. It supports executables; DLLs, custom entry
-points, sanitizers, and LTO require project-specific linking.
-
-### Go
-
-The FreeBSD `go` image installs Go from the quarterly package repository. Pure-Go cross-builds
-need no external linker:
-
-```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o app-linux-arm64 .
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o app.exe .
-```
-
-For cgo, `go-cross TARGET GO-COMMAND [arguments...]` selects a compiler and
-enables cgo only for that command:
-
-```sh
-go-cross linux-amd64-gnu build -o app-linux .
-go-cross linux-arm64-musl build -o app-linux-arm64 .
-go-cross windows-amd64 build -o app.exe .
-go-cross windows-arm64 build -o app-arm64.exe .
-```
-
-Linux targets accept `amd64` or `arm64` with either `gnu` or `musl`.
 
 ### C# / .NET 10
 
@@ -281,16 +193,7 @@ The FreeBSD `dotnet` image includes .NET 10 LTS using the community-maintained
 # Portable managed build, runnable with the installed FreeBSD runtime.
 dotnet build -c Release -p:UseAppHost=false
 dotnet bin/Release/net10.0/MyApp.dll
-
-# Self-contained managed deployments (runtime included).
-dotnet publish -c Release -r linux-arm64 --self-contained true
-dotnet publish -c Release -r linux-musl-x64 --self-contained true
-dotnet publish -c Release -r win-x64 --self-contained true
 ```
-
-Publishing restores target runtime packs from NuGet and requires network access.
-NativeAOT, ReadyToRun, and platform-specific workloads are outside this target
-matrix.
 
 [badge-discord]: https://img.shields.io/discord/452233740408717313?color=b4befe&label=discord&labelColor=1e1e2e&logo=discord&style=flat
 [link-discord]: https://discord.gg/KTgshSbEUU

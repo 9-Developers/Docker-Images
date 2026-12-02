@@ -11,18 +11,17 @@ RUN pkg update \
     && pkg install -y icu libinotify libunwind krb5 terminfo-db brotli openssl \
     && pkg clean -ay \
     && test -f /usr/local/lib/libssl.so.17
-COPY freebsd/dotnet/10/install-sdk.sh /tmp/install-sdk.sh
+COPY install-sdk.sh /tmp/install-sdk.sh
 RUN sh /tmp/install-sdk.sh && rm /tmp/install-sdk.sh
 
-COPY freebsd/cross/smoke/dotnet /tmp/cross-smoke/dotnet
-COPY freebsd/cross/smoke-dotnet.sh /tmp/cross-smoke/run.sh
-RUN sh /tmp/cross-smoke/run.sh \
-    && rm -rf /tmp/cross-smoke \
-    && dotnet nuget locals all --clear
+COPY smoke /tmp/smoke
+RUN cd /tmp/smoke \
+    && dotnet build -c Release -p:UseAppHost=false \
+    && dotnet bin/Release/net10.0/Smoke.dll \
+    && dotnet nuget locals all --clear \
+    && rm -rf /tmp/smoke
 
 RUN pkg query '%n-%v' | sort > /usr/local/share/ci-packages.txt
-RUN { cat /usr/local/share/ci-dotnet-sdk.txt; dotnet --info; } \
-    > /usr/local/share/ci-cross-toolchains.txt
 
 WORKDIR /workspace
 CMD ["bash"]
