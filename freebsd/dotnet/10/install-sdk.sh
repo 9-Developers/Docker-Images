@@ -3,17 +3,18 @@ set -eu
 
 # Update version and both hashes together. Digests are from GitHub release assets.
 version=10.0.110
-case "$(uname -m)" in
-amd64)
+abi=$(pkg config ABI)
+case "$abi" in
+FreeBSD:15:amd64)
 	arch=x64
 	checksum=c5cd785168d21d778f64cfd044140d0c30e35ef19324e34a8c94ad3f8e213101
 	;;
-arm64 | aarch64)
+FreeBSD:15:aarch64)
 	arch=arm64
 	checksum=7f95f8e1f1ebd7f8979bde9fff3471cbf1dcd23a808e93f562c23abba032977c
 	;;
 *)
-	echo "Unsupported .NET SDK host architecture" >&2
+	echo "Unsupported .NET SDK package ABI: $abi" >&2
 	exit 1
 	;;
 esac

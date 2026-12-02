@@ -18,6 +18,7 @@ jobs:
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo
+      QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
     steps:
       # Avoid JavaScript actions' platform-specific Node binaries.
       - name: Checkout
@@ -81,7 +82,7 @@ jobs:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: gmake login
-      - name: Build and publish
+      - name: Build, verify, and publish releases (amd64 and arm64 for FreeBSD)
         shell: sh
         env:
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/ci-registry-auth.json

@@ -39,8 +39,9 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_FREEBSD_LINKER=/opt/freebsd-arm64/bin/clang \
     AR_x86_64_pc_windows_gnullvm=/opt/llvm-mingw/bin/llvm-ar \
     AR_aarch64_pc_windows_gnullvm=/opt/llvm-mingw/bin/llvm-ar
 
-# Initialize rustup
-RUN rustup-init -y \
+# Use the image compiler's architecture even when the build runs under QEMU.
+RUN triple=$(cc -dumpmachine) \
+    && rustup-init -y --default-host "${triple%%-*}-unknown-freebsd" \
     && cargo install --locked --version "${CARGO_ZIGBUILD_VERSION}" cargo-zigbuild \
     && rustup target add \
         aarch64-unknown-freebsd \

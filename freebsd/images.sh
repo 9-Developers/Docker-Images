@@ -7,6 +7,8 @@ registry=${REGISTRY:-git.9dev.tech}
 owner=${OWNER:-9-developers}
 freebsd=${FREEBSD_VERSION:-15.1}
 source_url=https://git.9dev.tech/9-Developers/Docker-Images
+architectures='amd64 arm64'
+platform_format='{{.Os}}/{{.Architecture}}'
 
 image() {
     case "$1" in
@@ -47,6 +49,9 @@ version() {
     *) printf '%s' "$release" ;;
     esac
 }
+release_ref() {
+    printf '%s:%s\n' "$(image "$1")" "$(version "$1")"
+}
 aliases() {
     case "$1" in
     railway) echo bookworm ;;
@@ -82,6 +87,104 @@ published() {
     exit 1
 }
 
+check_local_platform() {
+    actual=$("$tool" image inspect --format "$platform_format" "$1")
+    if [ "$actual" != "freebsd/$2" ]; then
+        echo "Expected $1 to be freebsd/$2, found $actual" >&2
+        return 1
+    fi
+}
+
+# Copy just the requested member into its own local tag. Return a FROM reference
+# pinned to the member digest, not the registry's top-level index digest.
+copy_variant() (
+    remote=$1 destination=$2 arch=$3
+    digest_file=$(mktemp)
+    trap 'rm -f "$digest_file"' EXIT
+    "$registry_tool" --override-os freebsd --override-arch "$arch" copy --preserve-digests \
+        --digestfile "$digest_file" "docker://$remote" "containers-storage:$destination" >&2
+    pinned=${destination%:*}@$(cat "$digest_file")
+    check_local_platform "$pinned" "$arch"
+    printf '%s\n' "$pinned"
+)
+
+# Replace the local release tag only when the entire new index is ready.
+index_variants() (
+    ref=$1
+    set --
+    for arch in $architectures; do
+        id=$("$tool" image inspect --format '{{.ID}}' "$ref-$arch")
+        set -- "$@" "containers-storage:${id#sha256:}"
+    done
+    staging=$ref-index-$$
+    trap '"$tool" manifest rm --ignore "$staging" >/dev/null' EXIT
+    "$tool" manifest create "$staging" "$@"
+    "$tool" tag "$staging" "$ref"
+)
+
+build_image() (
+    name=$1 ref=$2
+    shift 2
+    case "$name" in
+    railway) context=linux/railway ;;
+    node) context=freebsd/node/24 ;;
+    openjdk) context=freebsd/openjdk/25 ;;
+    postgres) context=freebsd/postgres/18 ;;
+    dotnet) context=freebsd/dotnet/10 ;;
+    *) context=freebsd/$name ;;
+    esac
+    dockerfile=$(pwd)/$context/Dockerfile
+    # Language images share cross-toolchain sources and smoke tests under freebsd/cross.
+    case "$name" in rust | odin | go | dotnet) context=. ;; esac
+    if [ "$name" = rust ]; then
+        set -- "$@" --build-arg "FREEBSD_VERSION=$freebsd"
+    fi
+    "$tool" build --no-cache "$@" \
+        --file "$dockerfile" \
+        --label "org.opencontainers.image.source=$source_url" \
+        --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+        --label "org.opencontainers.image.version=$(version "$name")" \
+        --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        --tag "$ref" "$context"
+)
+
+build_variant() (
+    name=$1 arch=$2 ref=$3
+    set -- --platform "freebsd/$arch" --pull=never
+    if [ "$arch" = arm64 ] && [ "$(uname -m)" = amd64 ]; then
+        # QEMU re-execs itself by path when an emulated program launches a child.
+        qemu=${QEMU_AARCH64_STATIC:-/usr/local/bin/qemu-aarch64-static}
+        set -- "$@" --volume "$qemu:$qemu:ro"
+    fi
+    if [ "$name" = base ]; then
+        base=$(copy_variant "$upstream" "localhost/freebsd-toolchain:$freebsd-$arch" "$arch")
+        digest=${base##*@}
+        base_arg=FREEBSD_BASE
+        "$tool" run --rm "$@" "$base" /bin/sh -c '/bin/ls -d /' >/dev/null || {
+            echo "Cannot run /bin/ls from the freebsd/$arch shell. For emulation, check the registered QEMU interpreter and its mount." >&2
+            exit 1
+        }
+    else
+        base=$(release_ref base)-$arch
+        check_local_platform "$base" "$arch"
+        digest=$("$tool" image inspect --format '{{index .Labels "tech.9dev.freebsd.upstream-digest"}}' "$base")
+        base_arg=FREEBSD_CI_BASE
+    fi
+    build_image "$name" "$ref" "$@" --build-arg "$base_arg=$base" \
+        --label "tech.9dev.freebsd.upstream-digest=$digest"
+
+    check_local_platform "$ref" "$arch"
+    case "$arch" in amd64) pkg_arch=amd64 ;; arm64) pkg_arch=aarch64 ;; esac
+    expected_abi=FreeBSD:${freebsd%%.*}:$pkg_arch
+    # Override service entrypoints (notably PostgreSQL) for this check.
+    abi=$("$tool" run --rm "$@" --entrypoint /bin/sh "$ref" -c 'pkg config ABI')
+    if [ "$abi" != "$expected_abi" ]; then
+        echo "Expected $ref pkg ABI $expected_abi, found $abi" >&2
+        exit 1
+    fi
+    printf 'Verified %s: platform=freebsd/%s, pkg ABI=%s\n' "$ref" "$arch" "$abi"
+)
+
 command=$1
 shift
 case "$command" in
@@ -90,7 +193,11 @@ tag)
     ;;
 pull-base)
     validate base
-    "$tool" pull "$(image base):$(version base)"
+    ref=$(release_ref base)
+    for arch in $architectures; do
+        copy_variant "$ref" "$ref-$arch" "$arch"
+    done
+    index_variants "$ref"
     ;;
 check-tools)
     "$tool" info
@@ -106,88 +213,26 @@ build)
     name=$target
     if [ "$target" = base-arm64 ]; then name=base; fi
     validate "$name"
-    ref=$(image "$name"):$(version "$name")
-    set --
-    case "$name" in
-    railway)
-        context=linux/railway
-        set -- --os linux --pull=always --volume "$(sysctl -n compat.linux.emul_path)/proc:/proc:ro" --build-arg "NODE_MAJOR=$BOOKWORM_NODE_MAJOR"
-        ;;
-    base)
-        upstream=ghcr.io/freebsd/freebsd-toolchain:$freebsd
-        if [ "$target" = base-arm64 ]; then
-            platform=freebsd/arm64
-            ref=localhost/freebsd-base:arm64-test
-            set -- --platform "$platform"
-            qemu_volume=
-            if [ "$(uname -m)" = amd64 ]; then
-                # QEMU re-execs itself by path when the emulated shell launches a program.
-                qemu=${QEMU_AARCH64_STATIC:-/usr/local/bin/qemu-aarch64-static}
-                qemu_volume="--volume=$qemu:$qemu:ro"
-                set -- "$@" "$qemu_volume"
-            fi
-            # Keep the native upstream tag in Podman's store. Pin the copied ARM64 manifest.
-            local_repo=localhost/freebsd-toolchain
-            digest_file=$(mktemp)
-            trap 'rm -f "$digest_file"' EXIT
-            "$registry_tool" --override-os freebsd --override-arch arm64 copy --preserve-digests \
-                --digestfile "$digest_file" "docker://$upstream" "containers-storage:$local_repo:$freebsd-arm64"
-            digest=$(cat "$digest_file")
-            base=$local_repo@$digest
-            "$tool" run --rm --pull=never "$@" "$base" /bin/sh -c '/bin/ls -d /' >/dev/null || {
-                echo "Cannot run /bin/ls from the FreeBSD ARM64 shell. On amd64, check the registered QEMU interpreter and its mount." >&2
-                exit 1
-            }
-        else
-            "$tool" pull "$upstream"
-            digest=$("$tool" image inspect --format '{{index .RepoDigests 0}}' "$upstream")
-            base=$digest
-        fi
-        context=freebsd/base
-        ;;
-    node | openjdk | postgres | rust | security | odin | go | dotnet)
-        base=$(image base):$(version base)
-        digest=$("$tool" image inspect --format '{{index .Labels "tech.9dev.freebsd.upstream-digest"}}' "$base")
-        context=freebsd/$name
-        case "$name" in node) context=$context/24 ;; openjdk) context=$context/25 ;; postgres) context=$context/18 ;; dotnet) context=$context/10 ;; esac
-        ;;
-    *)
-        echo "Unknown image: $name" >&2
-        exit 1
-        ;;
-    esac
-    if [ "$name" != railway ]; then
-        set -- "$@" --pull=never --build-arg "FREEBSD_BASE=$base" --build-arg "FREEBSD_CI_BASE=$base" \
-            --label "tech.9dev.freebsd.upstream-digest=${digest##*@}"
+    ref=$(release_ref "$name")
+    if [ "$name" = railway ]; then
+        build_image railway "$ref" --os linux --pull=always \
+            --volume "$(sysctl -n compat.linux.emul_path)/proc:/proc:ro" --build-arg "NODE_MAJOR=$BOOKWORM_NODE_MAJOR"
+        exit 0
     fi
-    dockerfile=$(pwd)/$context/Dockerfile
-    if [ "$name" = rust ]; then
-        set -- "$@" --build-arg "FREEBSD_VERSION=$freebsd"
+    if [ "$name" = base ]; then
+        # Resolve the rolling upstream tag once, even if the two builds take hours.
+        repo=ghcr.io/freebsd/freebsd-toolchain
+        index_digest=$("$registry_tool" inspect --no-tags --format '{{.Digest}}' "docker://$repo:$freebsd")
+        upstream=$repo@$index_digest
     fi
-    # Language images share cross-toolchain sources and smoke tests under freebsd/cross.
-    case "$name" in rust | odin | go | dotnet) context=. ;; esac
-    "$tool" build --no-cache "$@" \
-        --file "$dockerfile" \
-        --label "org.opencontainers.image.source=$source_url" \
-        --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-        --label "org.opencontainers.image.version=$(version "$name")" \
-        --label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-        --tag "$ref" "$context"
     if [ "$target" = base-arm64 ]; then
-        actual_platform=$("$tool" image inspect --format '{{.Os}}/{{.Architecture}}' "$ref")
-        if [ "$actual_platform" != "$platform" ]; then
-            echo "Expected $ref to be $platform, found $actual_platform" >&2
-            exit 1
-        fi
-        expected_abi=FreeBSD:${freebsd%%.*}:aarch64
-        abi=$("$tool" run --rm --pull=never --platform "$platform" ${qemu_volume:+"$qemu_volume"} \
-            "$ref" /bin/sh -c 'pkg config ABI')
-        if [ "$abi" != "$expected_abi" ]; then
-            echo "Expected pkg ABI $expected_abi, found $abi" >&2
-            exit 1
-        fi
-        printf 'Verified %s: platform=%s, pkg ABI=%s\n' "$ref" "$actual_platform" "$abi"
+        build_variant base arm64 localhost/freebsd-base:arm64-test
+        exit 0
     fi
+    for arch in $architectures; do
+        build_variant "$name" "$arch" "$ref-$arch"
+    done
+    index_variants "$ref"
     ;;
 missing | publish)
     # Check every tag before pushing; fail closed on auth/network errors.
@@ -195,7 +240,7 @@ missing | publish)
     trap 'rm -f "$error"' EXIT HUP INT TERM
     for name; do
         validate "$name"
-        ref=$(image "$name"):$(version "$name")
+        ref=$(release_ref "$name")
         # Skopeo's docker transport always queries the registry, never local storage.
         if published "$ref"; then
             if [ "$command" = missing ]; then continue; fi
@@ -208,16 +253,47 @@ missing | publish)
     if [ "$command" = missing ]; then exit 0; fi
     # Ensure the entire local release is available before the first push.
     for name; do
-        "$tool" image inspect "$(image "$name"):$(version "$name")" >/dev/null
+        ref=$(release_ref "$name")
+        if [ "$name" = railway ]; then
+            "$tool" image inspect "$ref" >/dev/null
+            continue
+        fi
+        "$tool" manifest exists "$ref" || {
+            echo "Missing local release index: $ref" >&2
+            exit 1
+        }
+        for arch in $architectures; do
+            # Resolve the index entry to a local image ID without contacting the registry.
+            id=$("$tool" pull --policy=never --platform "freebsd/$arch" "$ref")
+            check_local_platform "$id" "$arch"
+        done
     done
     for name; do
-        "$tool" push "$(image "$name"):$(version "$name")"
+        ref=$(release_ref "$name")
+        if [ "$name" = railway ]; then
+            "$tool" push "$ref"
+            continue
+        fi
+        "$tool" manifest push --all --format oci "$ref" "docker://$ref"
+        for arch in $architectures; do
+            actual=$("$registry_tool" --override-os freebsd --override-arch "$arch" inspect \
+                --no-tags --format "$platform_format" "docker://$ref")
+            if [ "$actual" != "freebsd/$arch" ]; then
+                echo "Expected remote $ref to provide freebsd/$arch, found $actual" >&2
+                exit 1
+            fi
+        done
     done
-    # Advance aliases only after all release pushes succeed.
+    # Advance aliases only after all releases verify; retain the exact published index.
     for name; do
-        ref=$(image "$name"):$(version "$name")
+        ref=$(release_ref "$name")
         for alias in $(aliases "$name"); do
-            "$tool" push "$ref" "docker://$(image "$name"):$alias"
+            destination=docker://$(image "$name"):$alias
+            if [ "$name" = railway ]; then
+                "$tool" push "$ref" "$destination"
+            else
+                "$registry_tool" copy --all --preserve-digests "docker://$ref" "$destination"
+            fi
         done
     done
     ;;

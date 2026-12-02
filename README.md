@@ -34,9 +34,10 @@ Packages:
 The FreeBSD images require a native FreeBSD host with rootful Podman configured for
 FreeBSD containers. They do not run in a standard Linux container VM.
 
-Use `git.9dev.tech/9-developers/<image>` with an image name from the list above. Check
-[Packages][packages] for available tags and image architectures. Choose an
-immutable release tag or digest for reproducible CI.
+Use `git.9dev.tech/9-developers/<image>` with an image name from the list above.
+New FreeBSD release tags and their moving aliases select `freebsd/amd64` or
+`freebsd/arm64` automatically. Older releases may be single-architecture; check
+[Packages][packages] for available tags. Pin an immutable release tag or digest in CI.
 
 For example, run the following as root on the FreeBSD host, replacing `<tag>`
 with a tag from Packages:
@@ -58,13 +59,14 @@ binaries, not the host architectures on which the container can run.
 runner's rootful Podman storage. This is a local test of `freebsd-base` only;
 it does not publish a release.
 
-On a FreeBSD/amd64 runner, install `emulators/qemu-user-static` and register
+On the FreeBSD/amd64 publishing runner, install `emulators/qemu-user-static` and register
 `qemu-aarch64-static` as a FreeBSD ARM64 interpreter. Follow the AARCH64
 example in [binmiscctl(8)](<https://man.freebsd.org/binmiscctl(8)>) with
-`--pre-open`. To let the emulated shell launch other programs, the target
+`--pre-open`. To let the emulated shell launch other programs, each ARM64 build
 mounts `/usr/local/bin/qemu-aarch64-static` read-only at the same path inside
 the jail. If your registered interpreter uses a different path, set
-`QEMU_AARCH64_STATIC` to that absolute path.
+`QEMU_AARCH64_STATIC` to that absolute path in the environment for local builds
+or as a repository Actions variable for the publish workflows.
 
 From the repository root, using the runner's wrappers:
 
@@ -81,6 +83,12 @@ FreeBSD 15, `FreeBSD:15:aarch64`).
 
 ### Publishing a FreeBSD image
 
+To bootstrap, run **Publish one CI image** from `main` and select **`base`**.
+This publishes only `freebsd-base`, building both architectures from the
+upstream FreeBSD toolchain. The workflow checks that the registry serves both
+platforms at the release tag before updating its `freebsd<version>` alias.
+Once that succeeds, publish another image individually or run the bulk workflow.
+
 Each image has its own revision in `Makefile`. For a Rust-only change, bump
 `RUST_REVISION`, commit it with the change on `main`, and select `rust` in
 **Publish one CI image**, or push an image-specific Git tag:
@@ -92,13 +100,16 @@ git push origin "$tag"
 ```
 
 On the configured FreeBSD runner, `gmake push-rust` performs the same release:
-it pulls the immutable tag selected by `BASE_REVISION`, builds Rust, and pushes
-only Rust's release tag and moving alias. To adopt a changed base or shared
+it pulls both variants of the immutable base selected by `BASE_REVISION`, runs
+the Rust build and smoke checks against each matching base, and publishes them
+under one Rust release tag and moving alias. To adopt a changed base or shared
 toolchain in other images, bump each affected image's revision too.
 
 For a coordinated release, manually run **Publish FreeBSD CI images** from
 `main` (or `gmake publish` on the runner). It checks the registry and builds
 and publishes only missing FreeBSD tags, building base first if its tag is missing.
+To publish images already built by `gmake build` on the runner, use
+`gmake publish-existing`; it requires both architectures in each local release index.
 
 ### Railway deployments on Debian Bookworm
 
@@ -142,7 +153,7 @@ jobs:
     runs-on: ci-rust
     services:
       postgres:
-        image: git.9dev.tech/9-developers/freebsd-postgres:18-freebsd15.1-r3
+        image: git.9dev.tech/9-developers/freebsd-postgres:18-freebsd15.1-r4
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci

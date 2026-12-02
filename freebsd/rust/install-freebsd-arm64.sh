@@ -4,7 +4,8 @@ set -eu
 version=$1
 prefix=/opt/freebsd-arm64
 mkdir -p "$prefix/bin"
-if [ "$(uname -p)" = aarch64 ]; then
+abi=$(pkg config ABI)
+if [ "${abi##*:}" = aarch64 ]; then
 	# The target is native here, including any installed ports.
 	ln -s /usr/bin/cc "$prefix/bin/clang"
 	ln -s /usr/bin/c++ "$prefix/bin/clang++"

@@ -3,15 +3,15 @@ REGISTRY_TOOL ?= skopeo
 REGISTRY ?= git.9dev.tech
 OWNER ?= 9-developers
 FREEBSD_VERSION ?= 15.1
-BASE_REVISION ?= 3
-DOTNET_REVISION ?= 3
-GO_REVISION ?= 3
-NODE_REVISION ?= 3
-ODIN_REVISION ?= 3
-OPENJDK_REVISION ?= 3
-POSTGRES_REVISION ?= 3
-RUST_REVISION ?= 4
-SECURITY_REVISION ?= 3
+BASE_REVISION ?= 4
+DOTNET_REVISION ?= 4
+GO_REVISION ?= 4
+NODE_REVISION ?= 4
+ODIN_REVISION ?= 4
+OPENJDK_REVISION ?= 4
+POSTGRES_REVISION ?= 4
+RUST_REVISION ?= 5
+SECURITY_REVISION ?= 4
 
 export CONTAINER_TOOL REGISTRY_TOOL REGISTRY OWNER FREEBSD_VERSION
 export BASE_REVISION DOTNET_REVISION GO_REVISION NODE_REVISION ODIN_REVISION OPENJDK_REVISION POSTGRES_REVISION RUST_REVISION SECURITY_REVISION
@@ -26,11 +26,11 @@ all: build
 help:
 	@echo "Use gmake on FreeBSD (GNU make required)."
 	@echo "build / publish / publish-existing operate on the FreeBSD release"
-	@echo "build-NAME: build one image (railway builds directly from Debian-based Node)"
+	@echo "build-NAME: build one FreeBSD image for amd64 and arm64 (railway builds a single Linux image)"
 	@echo "build-base-arm64: build and test freebsd-base for freebsd/arm64 locally"
 	@echo "railway-tag: print the configured Railway release tag"
 	@echo "publish: build and publish missing FreeBSD release tags and their aliases"
-	@echo "publish-existing: publish missing FreeBSD tags from already-built local images"
+	@echo "publish-existing: publish missing FreeBSD tags from complete local amd64/arm64 indexes"
 	@echo "check-tools: verify Podman and Skopeo access"
 	@echo "push-NAME: build and publish one image"
 	@echo "login: authenticate using REGISTRY_USER and REGISTRY_TOKEN"

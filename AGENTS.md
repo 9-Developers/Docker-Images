@@ -9,7 +9,8 @@
 
 - These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
 - `Makefile` is the release-settings source of truth; use make targets to pass the image-specific revisions to `freebsd/images.sh`.
-- Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`); dependent images pull the configured immutable base. `gmake -j 4 build` builds the FreeBSD set against a freshly built base. Builds disable caching.
+- Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`); FreeBSD targets build both amd64 and arm64. Dependent images pull both members of the configured immutable base. `gmake -j 4 build` builds the FreeBSD set against a freshly built base. Builds disable caching.
+- On the amd64 runner, register the static QEMU interpreter for FreeBSD ARM64 as described in the README. ARM64 build and smoke commands bind-mount it read-only at the registered path. `gmake build-base-arm64` remains a stand-alone local probe.
 - Unprivileged FreeBSD runners use `CONTAINER_TOOL=/usr/local/bin/ci-podman` and `REGISTRY_TOOL=/usr/local/bin/ci-skopeo`. See “Rootful Podman through doas” below; all container operations must share the same rootful storage/auth.
 - Verification lives in Dockerfile `RUN` steps, including `freebsd/cross/smoke-*.sh` for Rust/Odin/Go/.NET. Those scripts expect fixtures at `/tmp/cross-smoke` inside the build, not the checkout. Cross-target compilation does not prove runtime support; Go and .NET additionally execute native smoke programs.
 - There is no standalone test/lint target. For shell-only edits, `sh -n path/to/script` is a portable syntax check; full verification requires the affected FreeBSD image build.
@@ -30,6 +31,7 @@
 ## Publishing and CI
 
 - `gmake publish` builds and publishes missing FreeBSD releases; `gmake publish-existing` publishes missing releases from local storage. `gmake push-NAME` builds and publishes one image. Login requires `REGISTRY_USER` and `REGISTRY_TOKEN`.
+- FreeBSD releases are OCI indexes. Check that both platform images resolve locally before pushing; verify both platforms in the registry before copying the full release index to aliases. For a first release, select `base` in **Publish one CI image** before publishing dependent images.
 - Release tags are immutable. The publisher checks all selected remote tags and local images before pushing, then advances aliases only after release pushes succeed. Do not publish concurrently. If a push fails partway, check aliases for already-pushed tags; bulk retries skip those images. Bump the affected image's revision if it needs republishing.
 - `.forgejo/workflows/publish.yml` runs on a FreeBSD host, serializes publication, and verifies image-specific Git tags against `gmake tag-NAME`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
 - `.forgejo/workflows/publish-one.yml` shares the bulk publisher's concurrency group. Keep both workflows' image choices in sync with `IMAGES` in the Makefile.
@@ -54,7 +56,7 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
 ## Toolchain maintenance
 
-- The .NET installer selects a FreeBSD 15 x64 or ARM64 SDK archive for the build host and verifies its SHA-256 digest. Publication uses a single host, not a multi-architecture manifest. The SDK lives under `/opt/dotnet`; `/usr/local/share/ci-dotnet-sdk.txt` records its version, URL, and checksum. The Dockerfile selects ports OpenSSL ABI `.17`.
+- The .NET installer selects a FreeBSD 15 x64 or ARM64 SDK archive using the image's package ABI and verifies its SHA-256 digest. The SDK lives under `/opt/dotnet`; `/usr/local/share/ci-dotnet-sdk.txt` records its version, URL, and checksum. The Dockerfile selects ports OpenSSL ABI `.17`.
 - The Windows builder pairs LLVM-MinGW `20251216` with LLVM `21.1.8`; newer MinGW headers failed against LLVM 21's unwinder during investigation. `CROSS_BUILD_JOBS` defaults to 6.
 - Rust installs cargo-zigbuild `0.24.1`; Zig and LLVM come from quarterly packages. `/usr/local/share/ci-cross-toolchains.txt` records installed versions.
 - Only the installed Windows toolchain is copied from builder stages, excluding source trees and build dependencies. Rust, Odin, and Go still need LLVM at runtime for the wrappers.
@@ -71,7 +73,7 @@ ci-podman build -f freebsd/rust/Dockerfile \
 ## Local release builds
 
 The host needs Git, GNU make, native rootful Podman configured for FreeBSD
-containers, and Skopeo for remote-only release-tag checks. After installing the
+containers, and Skopeo for platform-specific pulls, registry checks, and index copies. After installing the
 wrappers below:
 
 ```sh

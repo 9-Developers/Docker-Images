@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Image to build and publish
+        description: Image to publish (FreeBSD selects both amd64 and arm64; railway is Linux only)
         type: choice
         required: true
         default: base
@@ -31,6 +31,7 @@ jobs:
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo
+      QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
     steps:
       - name: Checkout
         shell: sh
@@ -58,7 +59,7 @@ jobs:
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: gmake login
-      - name: Build and publish selected image
+      - name: Build, verify, and publish only the selected image
         shell: sh
         env:
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/ci-registry-auth.json
