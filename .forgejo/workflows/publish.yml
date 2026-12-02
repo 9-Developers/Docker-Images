@@ -8,7 +8,7 @@ on:
       - "dotnet/*-freebsd*-r*"
       - "go/*-freebsd*-r*"
       - "node/*-freebsd*-r*"
-      - "odin/freebsd*-r*"
+      - "odin/*-freebsd*-r*"
       - "openjdk/*-freebsd*-r*"
       - "postgres/*-freebsd*-r*"
       - "railway/bookworm-r*"

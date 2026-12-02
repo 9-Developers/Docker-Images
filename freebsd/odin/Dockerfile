@@ -9,14 +9,27 @@ RUN pkg update \
 COPY freebsd/cross/build-windows.sh /tmp/build-windows.sh
 RUN sh /tmp/build-windows.sh
 
+FROM ${FREEBSD_CI_BASE} AS odin-toolchain
+
+RUN pkg update && pkg install -y llvm21 && pkg clean -ay
+ARG ODIN_VERSION
+ARG ODIN_SHA256
+COPY freebsd/odin/build-toolchain.sh /tmp/build-toolchain.sh
+RUN sh /tmp/build-toolchain.sh
+
 FROM ${FREEBSD_CI_BASE}
 
 ENV HOME=/root
 
 # Install FreeBSD packages
 RUN pkg update \
-    && pkg install -y odin-lang zig llvm21 \
+    && pkg install -y zig llvm21 \
     && pkg clean -ay
+
+COPY --from=odin-toolchain /opt/odin /opt/odin
+COPY --from=odin-toolchain /usr/local/bin/odinfmt /usr/local/bin/odinfmt
+COPY --from=odin-toolchain /usr/local/share/ci-odin-toolchain.txt /usr/local/share/ci-odin-toolchain.txt
+RUN ln -s /opt/odin/odin /usr/local/bin/odin
 
 COPY --from=windows-toolchain /opt/llvm-mingw /opt/llvm-mingw
 COPY freebsd/cross/odin-msvc-compat.c /usr/local/share/ci-cross/odin-msvc-compat.c

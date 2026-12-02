@@ -37,6 +37,7 @@ version() {
     case "$1" in
     go | rust) printf '1-%s' "$release" ;;
     node) printf '24-%s' "$release" ;;
+    odin) printf '%s-%s' "${ODIN_VERSION:?}" "$release" ;;
     openjdk) printf '25-%s' "$release" ;;
     postgres) printf '18-%s' "$release" ;;
     dotnet) printf '10-%s' "$release" ;;
@@ -123,6 +124,8 @@ build_image() (
     case "$name" in rust | odin | go | dotnet) context=. ;; esac
     if [ "$name" = rust ]; then
         set -- "$@" --build-arg "FREEBSD_VERSION=$freebsd"
+    elif [ "$name" = odin ]; then
+        set -- "$@" --build-arg "ODIN_VERSION=$ODIN_VERSION" --build-arg "ODIN_SHA256=$ODIN_SHA256"
     fi
     "$tool" build --no-cache "$@" \
         --file "$dockerfile" \
@@ -274,6 +277,9 @@ missing | publish)
         ref=$(release_ref "$name")
         # The moving tag drops only the final image revision (-rN).
         "$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%-r*}"
+        if [ "$name" = odin ]; then
+            "$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%:*}:freebsd$freebsd"
+        fi
     done
     ;;
 *)

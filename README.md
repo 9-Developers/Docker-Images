@@ -19,7 +19,7 @@ Packages:
 - `dotnet:10-freebsd15.1`: .NET 10 LTS toolchain
 - `go:1-freebsd15.1`: Go 1.x toolchain
 - `node:24-freebsd15.1`: Node 24 LTS and npm
-- `odin:freebsd15.1`: Odin from quarterly packages with native FreeBSD, Linux x64/ARM64, and experimental Windows x64 targets
+- `odin:dev-2026-10-freebsd15.1`: Odin `dev-2026-10` and `odinfmt`, with native FreeBSD, Linux x64/ARM64, and experimental Windows x64 targets
 - `openjdk:25-freebsd15.1`: OpenJDK 25 LTS
 - `postgres:18-freebsd15.1`: PostgreSQL 18 database service for integration tests
 - `rust:1-freebsd15.1`: Rust 1.x managed by rustup with native FreeBSD, FreeBSD ARM64, and Linux/Windows x64/ARM64 targets
@@ -225,6 +225,11 @@ baseline; select a particular baseline with, for example,
 
 ### Odin
 
+Pin `odin:dev-2026-10-freebsd15.1-r1` to select an exact compiler and formatter
+build. The `odin:freebsd15.1` alias follows compiler updates. To format a file
+to stdout, run `odinfmt -stdin < main.odin`. The formatter's source commit is
+listed in `/usr/local/share/ci-odin-toolchain.txt`.
+
 Generate one object, then link it with the supplied helper:
 
 ```sh
@@ -234,7 +239,8 @@ odin-cross-link linux-amd64 app.o app
 odin build . -target:linux_arm64 -build-mode:obj -use-single-module -out:app-arm64.o
 odin-cross-link linux-arm64 app-arm64.o app-arm64
 
-odin build . -target:windows_amd64 -build-mode:obj -use-single-module -out:app-windows.o
+odin build . -target:windows_amd64 -windows-sdk-root:/opt/llvm-mingw \
+  -build-mode:obj -use-single-module -out:app-windows.o
 odin-cross-link windows-amd64 app-windows.o app.exe
 ```
 

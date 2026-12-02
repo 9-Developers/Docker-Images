@@ -44,7 +44,8 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
 | Image | Release tag pattern | Moving alias |
 | --- | --- | --- |
-| base, odin, security | `freebsd<version>-r<revision>` | `freebsd<version>` |
+| base, security | `freebsd<version>-r<revision>` | `freebsd<version>` |
+| odin | `<odin-version>-freebsd<version>-r<revision>` | `<odin-version>-freebsd<version>`, `freebsd<version>` |
 | dotnet | `10-freebsd<version>-r<revision>` | `10-freebsd<version>` |
 | go, rust | `1-freebsd<version>-r<revision>` | `1-freebsd<version>` |
 | node | `24-freebsd<version>-r<revision>` | `24-freebsd<version>` |
@@ -58,6 +59,7 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
 ## Toolchain maintenance
 
+- Update `ODIN_VERSION` and its source archive's `ODIN_SHA256` together in `Makefile`. Pin a compatible formatter commit and checksum in `freebsd/odin/build-toolchain.sh`; bump `ODIN_REVISION` for formatter-only updates.
 - The .NET installer selects a FreeBSD 15 x64 or ARM64 SDK archive using the image's package ABI and verifies its SHA-256 digest. The SDK lives under `/opt/dotnet`; `/usr/local/share/ci-dotnet-sdk.txt` records its version, URL, and checksum. The Dockerfile selects ports OpenSSL ABI `.17`.
 - The Windows builder pairs LLVM-MinGW `20251216` with LLVM `21.1.8`; newer MinGW headers failed against LLVM 21's unwinder during investigation. `CROSS_BUILD_JOBS` defaults to 6.
 - Rust installs cargo-zigbuild `0.24.1`; Zig and LLVM come from quarterly packages. `/usr/local/share/ci-cross-toolchains.txt` records installed versions.
