@@ -2,7 +2,7 @@
 
 ## Build and verification
 
-- Exception to the FreeBSD release guidance below: `debian-railway` is a Linux
+- Exception to the FreeBSD release guidance below: `railway:bookworm` is a Linux
   Bookworm image built directly from the official Node image via Linuxulator.
   Use `build-railway` / `push-railway` or the single-image workflow. It has
   independent `BOOKWORM_*` release settings and is outside the aggregate targets.
@@ -36,21 +36,23 @@
 - `.forgejo/workflows/publish.yml` runs on a FreeBSD host, serializes publication, and verifies image-specific Git tags against `gmake tag-NAME`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
 - `.forgejo/workflows/publish-one.yml` shares the bulk publisher's concurrency group. Keep both workflows' image choices in sync with `IMAGES` in the Makefile.
 
-## FreeBSD release tags
+## Release tags
 
 Read current release values from `Makefile` or `gmake tag-NAME`. Examples below use
 placeholders rather than tracking published revisions. Available published tags
 are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 
-| Image | Release tag pattern | Moving aliases |
+| Image | Release tag pattern | Moving alias |
 | --- | --- | --- |
-| freebsd-node | `24-freebsd<version>-r<revision>` | `24`, `24-freebsd<version>` |
-| freebsd-openjdk | `25-freebsd<version>-r<revision>` | `25`, `25-freebsd<version>` |
-| freebsd-postgres | `18-freebsd<version>-r<revision>` | `18`, `18-freebsd<version>` |
-| freebsd-dotnet | `10-freebsd<version>-r<revision>` | `10`, `10-freebsd<version>` |
-| freebsd-base, freebsd-go, freebsd-rust, freebsd-security, freebsd-odin | `freebsd<version>-r<revision>` | `freebsd<version>` |
+| base, odin, security | `freebsd<version>-r<revision>` | `freebsd<version>` |
+| dotnet | `10-freebsd<version>-r<revision>` | `10-freebsd<version>` |
+| go, rust | `1-freebsd<version>-r<revision>` | `1-freebsd<version>` |
+| node | `24-freebsd<version>-r<revision>` | `24-freebsd<version>` |
+| openjdk | `25-freebsd<version>-r<revision>` | `25-freebsd<version>` |
+| postgres | `18-freebsd<version>-r<revision>` | `18-freebsd<version>` |
+| railway | `bookworm-r<revision>` | `bookworm` |
 
-- For each image and FreeBSD version, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
+- For each image and base release, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
 - The base pulls `ghcr.io/freebsd/freebsd-toolchain` by FreeBSD release and pins the resolved digest for the build. It uses FreeBSD's rolling `quarterly` package repository and upgrades inherited packages before installing more.
 - OCI labels record the source repository and commit, release tag, creation time, and upstream base digest. `/usr/local/share/ci-packages.txt` records installed FreeBSD packages. npm, rustup, and source-built tools have independent versions; public packages can change during builds, so these are not bit-for-bit reproducible snapshots.
 
@@ -66,8 +68,8 @@ your release settings:
 
 ```sh
 ci-podman build -f freebsd/rust/Dockerfile \
-  --build-arg 'FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:<base-release-tag>' \
-  -t localhost/freebsd-rust:cross-test .
+  --build-arg 'FREEBSD_CI_BASE=git.9dev.tech/9-developers/base:<base-release-tag>' \
+  -t localhost/rust:1-freebsd15.1-cross-test .
 ```
 
 ## Local release builds
@@ -120,7 +122,7 @@ release of the images with missing tags.
 4. Commit release settings to `main` and invoke **Publish FreeBSD CI images** manually from `main`, or push an individual image tag for a commit on `main`:
 
    ```sh
-   release=freebsd-rust/$(gmake -s tag-rust)
+   release=rust/$(gmake -s tag-rust)
    git tag "$release"
    git push origin "$release"
    ```

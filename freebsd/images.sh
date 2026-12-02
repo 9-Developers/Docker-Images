@@ -10,13 +10,6 @@ source_url=https://git.9dev.tech/9-Developers/Docker-Images
 architectures='amd64 arm64'
 platform_format='{{.Os}}/{{.Architecture}}'
 
-image() {
-    case "$1" in
-    railway) repository=debian-railway ;;
-    *) repository=freebsd-$1 ;;
-    esac
-    printf '%s/%s/%s' "$registry" "$owner" "$repository"
-}
 revision() {
     case "$1" in
     base) echo "${BASE_REVISION:?}" ;;
@@ -42,6 +35,7 @@ version() {
     number=$(revision "$1") || return 1
     release=freebsd${freebsd}-r${number}
     case "$1" in
+    go | rust) printf '1-%s' "$release" ;;
     node) printf '24-%s' "$release" ;;
     openjdk) printf '25-%s' "$release" ;;
     postgres) printf '18-%s' "$release" ;;
@@ -50,17 +44,8 @@ version() {
     esac
 }
 release_ref() {
-    printf '%s:%s\n' "$(image "$1")" "$(version "$1")"
-}
-aliases() {
-    case "$1" in
-    railway) echo bookworm ;;
-    node) echo "24 24-freebsd${freebsd}" ;;
-    openjdk) echo "25 25-freebsd${freebsd}" ;;
-    postgres) echo "18 18-freebsd${freebsd}" ;;
-    dotnet) echo "10 10-freebsd${freebsd}" ;;
-    *) echo "freebsd${freebsd}" ;;
-    esac
+    release_tag=$(version "$1") || return 1
+    printf '%s/%s/%s:%s\n' "$registry" "$owner" "$1" "$release_tag"
 }
 validate() {
     if [ "$1" = railway ]; then
@@ -226,7 +211,7 @@ build)
         upstream=$repo@$index_digest
     fi
     if [ "$target" = base-arm64 ]; then
-        build_variant base arm64 localhost/freebsd-base:arm64-test
+        build_variant base arm64 "localhost/base:freebsd${freebsd}-arm64-test"
         exit 0
     fi
     for arch in $architectures; do
@@ -284,17 +269,11 @@ missing | publish)
             fi
         done
     done
-    # Advance aliases only after all releases verify; retain the exact published index.
+    # Advance aliases only after all releases verify; retain the published digest.
     for name; do
         ref=$(release_ref "$name")
-        for alias in $(aliases "$name"); do
-            destination=docker://$(image "$name"):$alias
-            if [ "$name" = railway ]; then
-                "$tool" push "$ref" "$destination"
-            else
-                "$registry_tool" copy --all --preserve-digests "docker://$ref" "$destination"
-            fi
-        done
+        # The moving tag drops only the final image revision (-rN).
+        "$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%-r*}"
     done
     ;;
 *)

@@ -1,6 +1,6 @@
 ARG SOCKET_VERSION=1.1.152
 ARG SEMGREP_VERSION=1.130.0
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/base:freebsd15.1
 
 FROM ${FREEBSD_CI_BASE} AS semgrep-core-builder
 

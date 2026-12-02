@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/base:freebsd15.1
 
 FROM ${FREEBSD_CI_BASE}
 
@@ -14,7 +14,7 @@ RUN pkg update \
 # Verify package installation
 RUN bash --version \
     && git --version \
-    && java --version
+    && java --version | grep -E '^openjdk 25([^0-9]|$)'
 
 RUN pkg query '%n-%v' | sort > /usr/local/share/ci-packages.txt
 

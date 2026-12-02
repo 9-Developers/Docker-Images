@@ -4,8 +4,16 @@ on:
   workflow_dispatch:
   push:
     tags:
-      - "freebsd-*/*"
-      - "debian-*/*"
+      - "base/freebsd*-r*"
+      - "dotnet/*-freebsd*-r*"
+      - "go/*-freebsd*-r*"
+      - "node/*-freebsd*-r*"
+      - "odin/freebsd*-r*"
+      - "openjdk/*-freebsd*-r*"
+      - "postgres/*-freebsd*-r*"
+      - "railway/bookworm-r*"
+      - "rust/*-freebsd*-r*"
+      - "security/freebsd*-r*"
 
 concurrency:
   group: freebsd-image-publish
@@ -58,16 +66,9 @@ jobs:
           case "$REF" in
             refs/tags/*)
               tag=${REF#refs/tags/}
-              repository=${tag%%/*}
-              case "$repository" in
-                freebsd-base|freebsd-dotnet|freebsd-go|freebsd-node|freebsd-odin|\
-                freebsd-openjdk|freebsd-postgres|freebsd-rust|freebsd-security)
-                  image=${repository#freebsd-} ;;
-                debian-railway) image=railway ;;
-                *) echo "Unknown release image: $repository" >&2; exit 1 ;;
-              esac
+              image=${tag%%/*}
               expected=$(gmake -s "tag-$image")
-              test "$tag" = "$repository/$expected"
+              test "$tag" = "$image/$expected"
               echo "target=push-$image" >> "$GITHUB_OUTPUT"
               ;;
             *) echo "target=publish" >> "$GITHUB_OUTPUT" ;;

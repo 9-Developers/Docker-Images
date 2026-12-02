@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/base:freebsd15.1
 
 FROM ${FREEBSD_CI_BASE} AS windows-toolchain
 
@@ -58,7 +58,7 @@ RUN sh /tmp/cross-smoke/run.sh \
 RUN bash --version \
     && git --version \
     && cargo --version \
-    && rustc --version
+    && rustc --version | grep '^rustc 1\.'
 
 RUN pkg query '%n-%v' | sort > /usr/local/share/ci-packages.txt
 RUN { rustc --version; cargo install --list; zig version; cat /opt/llvm-mingw/share/ci-toolchain.txt; } \

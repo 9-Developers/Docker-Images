@@ -1,4 +1,4 @@
-name: Test PostgreSQL service from freebsd-rust
+name: Test PostgreSQL service from Rust on FreeBSD
 on: workflow_dispatch
 
 jobs:
@@ -10,7 +10,7 @@ jobs:
 
     services:
       postgres:
-        image: git.9dev.tech/9-developers/freebsd-postgres:18
+        image: git.9dev.tech/9-developers/postgres:18-freebsd15.1
         env:
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci

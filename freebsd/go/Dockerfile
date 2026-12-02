@@ -1,4 +1,4 @@
-ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/freebsd-base:freebsd15.1
+ARG FREEBSD_CI_BASE=git.9dev.tech/9-developers/base:freebsd15.1
 
 FROM ${FREEBSD_CI_BASE} AS windows-toolchain
 
@@ -13,7 +13,8 @@ FROM ${FREEBSD_CI_BASE}
 
 RUN pkg update \
     && pkg install -y go zig llvm21 \
-    && pkg clean -ay
+    && pkg clean -ay \
+    && GOTOOLCHAIN=local go version | grep '^go version go1\.'
 COPY --from=windows-toolchain /opt/llvm-mingw /opt/llvm-mingw
 COPY freebsd/cross/go-cross /usr/local/bin/go-cross
 RUN chmod 755 /usr/local/bin/go-cross
