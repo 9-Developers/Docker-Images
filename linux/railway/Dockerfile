@@ -1,15 +1,14 @@
-ARG NODE_MAJOR=24
-FROM docker.io/library/node:${NODE_MAJOR}-bookworm
-ARG NODE_MAJOR
+FROM docker.io/library/node:26-trixie
 
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
 
-RUN node -e 'if (process.platform !== "linux" || process.versions.node.split(".")[0] !== process.argv[1]) process.exit(1)' "$NODE_MAJOR"
-RUN apt-get -o APT::Cache-Start=134217728 update \
-    && apt-get -o APT::Cache-Start=134217728 install -y --no-install-recommends postgresql-client \
-    && rm -rf /var/lib/apt/lists/* \
+COPY linux/install-ci.sh /tmp/install-ci.sh
+RUN mkdir -p /opt/node26/bin && ln -s /usr/local/bin/node /opt/node26/bin/node \
+    && sh /tmp/install-ci.sh postgresql-client && rm /tmp/install-ci.sh \
+    && node -e 'if (process.platform !== "linux" || process.versions.node.split(".")[0] !== "26") process.exit(1)' \
+    && npm --version \
     && psql --version
 
 RUN set -eu; \

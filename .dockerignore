@@ -1,0 +1,8 @@
+**
+!linux/
+!linux/**/
+!linux/install-ci.sh
+!freebsd/
+!freebsd/**/
+!freebsd/**/smoke/**
+!freebsd/odin/build-toolchain.sh

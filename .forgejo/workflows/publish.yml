@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Image to publish (all selects the FreeBSD images; select railway separately)
+        description: Image to publish (all selects the FreeBSD images; select Linux images individually)
         type: choice
         required: true
         default: all
-        options: [all, base, dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security]
+        options: [all, base, dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security, dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, rust-trixie]
   push:
     tags:
       - '*/*-r*'
@@ -102,7 +102,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security]
+        image: [dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security, dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, rust-trixie]
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo

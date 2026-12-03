@@ -29,17 +29,11 @@ validate() {
 		fi
 		;;
 	linux)
-		if [ "$tag" != "bookworm-r$revision" ]; then
-			echo "Invalid Bookworm release tag: $tag" >&2
-			exit 1
-		fi
-		node_major=
-		for arg in $build_args; do
-			case "$arg" in NODE_MAJOR=*) node_major=${arg#NODE_MAJOR=} ;; esac
-		done
-		case "$node_major" in
-		'' | 0* | *[!0-9]*)
-			echo "Invalid Bookworm NODE_MAJOR setting: $node_major" >&2
+		release=${tag%-r*}
+		case "${release##*-}" in
+		trixie | alpine | noble) ;;
+		*)
+			echo "Invalid Linux release tag: $tag" >&2
 			exit 1
 			;;
 		esac
@@ -117,7 +111,7 @@ index_variants() (
 build_image() (
 	build_ref=$1
 	shift
-	dockerfile=$(pwd)/$context/Dockerfile
+	dockerfile=$(pwd)/${IMAGE_DOCKERFILE:-$context/Dockerfile}
 	for arg in $build_args; do
 		set -- "$@" --build-arg "$arg"
 	done

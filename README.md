@@ -28,7 +28,43 @@ Packages:
 
 ### Linux images
 
-- `railway:bookworm`: Railway deployment image with Railway CLI, crane, `psql`, SQLx CLI, Node 24, npm, and rustup-managed Rust on Debian Bookworm
+- `dotnet:10-noble`, `dotnet:10-alpine`: .NET 10 SDK on Ubuntu (glibc) or Alpine (musl)
+- `go:1-trixie`, `rust:1-trixie`: Debian toolchains with native glibc and same-architecture static musl builds
+- `node:24-trixie`, `node:24-alpine`, `node:26-trixie`, `node:26-alpine`: Node and npm on Debian or Alpine
+- `odin:dev-2026-10-trixie`: Odin and `odinfmt` on Debian
+- `railway:trixie`: Railway deployment image with Railway CLI, crane, `psql`, SQLx CLI, Tailwind CSS, Node 26, npm, and rustup-managed Rust on Debian Trixie
+
+The Linux images include Git, Bash, curl, CA certificates, and Node 26
+at `/opt/node26/bin/node`. On Node 24 images the default `node` and `npm` use
+24. To select 26 for a Forgejo JavaScript action, set `PATH` on **that step**:
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+    env:
+      PATH: /opt/node26/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  - run: node --version   # v24 on the Node 24 images
+```
+
+Go and Rust default to glibc. To build a static executable for Alpine on the
+same architecture, run the appropriate command in the toolchain image:
+
+```sh
+# Go (including cgo)
+CGO_ENABLED=1 CC=musl-gcc go build -ldflags='-linkmode external -extldflags -static' -o app .
+# Rust
+cargo build --release --target "$(uname -m)-unknown-linux-musl"
+```
+
+Projects linking additional C libraries need musl builds of those libraries.
+To exercise the shipped Go binary, for example, run this on the container host:
+`podman run --rm -v "$PWD/app:/app:ro" alpine:3.24 /app --version`.
+
+Build Linux images individually on the FreeBSD runner with Linuxulator, e.g.
+`gmake build-go-trixie`. They use the runner's native architecture. Select the
+same image name in **Publish CI images**; `all` selects only FreeBSD images.
+After publishing the two Node 24 variants, **Test Node 24 images with Forgejo
+checkout** exercises checkout and the project runtime on a Linux container runner.
 
 ## Using the images
 
@@ -116,11 +152,12 @@ and publishes only missing FreeBSD tags, building base first if its tag is missi
 To publish images already built by `gmake -j 4 build` on the runner, use
 `gmake publish-existing`; it requires both architectures in each local release index.
 
-### Railway deployments on Debian Bookworm
+### Railway deployments on Debian Trixie
 
-Use `git.9dev.tech/9-developers/railway:bookworm` for Linux jobs that build
-and publish images for Railway. The `:bookworm` alias follows the latest published
-build. To pin a release, choose a `bookworm-r<revision>` tag from [Packages][packages]. Use a
+Use `git.9dev.tech/9-developers/railway:trixie` for Linux jobs that build
+and publish images for Railway. The `:trixie` alias follows the latest published
+Trixie build. To pin a release, choose a `trixie-r<revision>` tag from [Packages][packages].
+Node 26 is the default for both project scripts and Forgejo actions. Use a
 `rust-toolchain.toml` to select a Rust release; jobs installing extra toolchains
 need network access and write access to the rustup directories (root by default).
 
@@ -137,14 +174,8 @@ project token through the job's `RAILWAY_TOKEN` secret at runtime.
 Use `crane` to inspect or copy registry images without a local container daemon.
 
 Run `gmake build-railway` on the FreeBSD runner with Linuxulator enabled.
-The build uses native-architecture Linux binaries and tests Node, Rust, and both
-SQLx CLI entry points during the build. To publish, select `railway` in **Publish CI images**.
-This image is released separately from the aggregate FreeBSD build and publish.
-
-Increment `BOOKWORM_REVISION` in the Makefile for each Bookworm rebuild,
-including when changing `BOOKWORM_NODE_MAJOR`. Run `gmake tag-railway` to print
-the release tag configured for this checkout. The publisher pushes the
-immutable `bookworm-r<revision>` tag before advancing `bookworm`.
+For a new release, increment `railway_REVISION`, check the tag with `gmake tag-railway`,
+and select `railway` in **Publish CI images**.
 
 ### PostgreSQL in Forgejo Actions
 

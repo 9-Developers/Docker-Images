@@ -48,15 +48,32 @@ rust_TAG = 1-$(FREEBSD_TAG)-r$(RUST_REVISION)
 SECURITY_REVISION ?= 1
 security_TAG = $(FREEBSD_TAG)-r$(SECURITY_REVISION)
 
-BOOKWORM_NODE_MAJOR ?= 24
-BOOKWORM_REVISION ?= 1
-railway_TAG = bookworm-r$(BOOKWORM_REVISION)
-railway_CONTEXT = linux/railway
-railway_BUILD_ARGS = NODE_MAJOR=$(BOOKWORM_NODE_MAJOR)
-railway_OS = linux
+# These images build from upstream language images. Use the repository context
+# so both OS families can exercise the same language smoke programs.
+define linux_image
+$(1)_REVISION ?= 1
+$(1)_TAG = $(if $(3),$(3)-)$(4)-r$$($(1)_REVISION)
+$(1)_REPO = $(2)
+$(1)_OS = linux
+$(1)_CONTEXT = .
+$(1)_DOCKERFILE = linux/$(2)/Dockerfile
+$(1)_BUILD_ARGS = $(5)
+LINUX_IMAGES += $(1)
+endef
+
+$(eval $(call linux_image,dotnet-noble,dotnet,10,noble,SDK_DISTRO=noble NODE_DISTRO=bookworm))
+$(eval $(call linux_image,dotnet-alpine,dotnet,10,alpine,SDK_DISTRO=alpine3.24 NODE_DISTRO=alpine3.24))
+$(eval $(call linux_image,go-trixie,go,1,trixie))
+$(eval $(call linux_image,node24-trixie,node,24,trixie,NODE_MAJOR=24 NODE_DISTRO=trixie))
+$(eval $(call linux_image,node24-alpine,node,24,alpine,NODE_MAJOR=24 NODE_DISTRO=alpine3.24))
+$(eval $(call linux_image,node26-trixie,node,26,trixie,NODE_MAJOR=26 NODE_DISTRO=trixie))
+$(eval $(call linux_image,node26-alpine,node,26,alpine,NODE_MAJOR=26 NODE_DISTRO=alpine3.24))
+$(eval $(call linux_image,odin-trixie,odin,$(ODIN_VERSION),trixie,$(odin_BUILD_ARGS)))
+$(eval $(call linux_image,railway,railway,,trixie))
+$(eval $(call linux_image,rust-trixie,rust,1,trixie))
 
 FREEBSD_IMAGES = base dotnet go node24 node26 odin openjdk postgres rust security
-IMAGES = $(FREEBSD_IMAGES) railway
+IMAGES = $(FREEBSD_IMAGES) $(LINUX_IMAGES)
 WORKFLOW_FILE ?= .forgejo/workflows/publish.yml
 image_targets = $(foreach action,build push publish,$(addprefix $(action)-,$(IMAGES)))
 image_action = $(firstword $(subst -, ,$*))
@@ -67,6 +84,7 @@ image_repo = $(if $($(1)_REPO),$($(1)_REPO),$(1))
 image_git_tag = $(call image_repo,$(1))/$($(1)_TAG)
 run_image = IMAGE_NAME='$(1)' IMAGE_REPO='$(call image_repo,$(1))' IMAGE_TAG='$($(1)_TAG)' \
 	IMAGE_CONTEXT='$(if $($(1)_CONTEXT),$($(1)_CONTEXT),freebsd/$(1))' \
+	IMAGE_DOCKERFILE='$($(1)_DOCKERFILE)' \
 	IMAGE_BUILD_ARGS='$($(1)_BUILD_ARGS)' IMAGE_ALIASES='$($(1)_ALIASES)' \
 	IMAGE_OS='$(if $($(1)_OS),$($(1)_OS),freebsd)' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
 	sh freebsd/images.sh $(2)
@@ -77,7 +95,7 @@ all: build
 help:
 	@echo "Use gmake on FreeBSD (GNU make required)."
 	@echo "build: build base, then the other FreeBSD images against that local base"
-	@echo "build-NAME: build one image (FreeBSD: amd64 and arm64; Railway: Linux)"
+	@echo "build-NAME: build one image (FreeBSD: amd64 and arm64; Linux: host architecture)"
 	@echo "build-base-arm64: build and test the base image for freebsd/arm64 locally"
 	@echo "publish: build and publish missing FreeBSD releases, base first"
 	@echo "publish-existing: publish missing FreeBSD releases from complete local indexes"

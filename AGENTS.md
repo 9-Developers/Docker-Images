@@ -2,10 +2,11 @@
 
 ## Build and verification
 
-- Exception to the FreeBSD release guidance below: `railway:bookworm` is a Linux
-  Bookworm image built directly from the official Node image via Linuxulator.
-  Use `build-railway` / `push-railway` or select `railway` in **Publish CI images**.
-  It has independent `BOOKWORM_*` release settings and is outside the aggregate targets.
+- Linux images build via Linuxulator on the host architecture,
+  independently of the FreeBSD aggregate. `linux_image` declarations use the repo
+  root context for shared smoke sources, `linux/<repo>/Dockerfile`, and a per-variant
+  `<name>_REVISION` (e.g. `rust-trixie_REVISION`). Node 24 keeps project and
+  action runtimes separate; validate both distros with `linux-node-smoke.yml`.
 
 - These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
 - Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`). FreeBSD builds disable caching and build amd64 and arm64 concurrently, with `[amd64]` and `[arm64]` log prefixes. The local index is created only after both succeed.
@@ -24,8 +25,8 @@
 
 ## Shared implementation
 
-- Each image has one settings block in `Makefile`: repository, tag, Dockerfile directory (also the build context), extra build arguments, extra aliases, and OS. Make passes these settings to `freebsd/images.sh`, which handles building, labeling, and publishing.
-- To add an image, add its Makefile block and list it in `IMAGES` and, for FreeBSD images, `FREEBSD_IMAGES`. Add it to both image lists in the publish workflow.
+- `Makefile` defines each image's repository, tag, build context, optional Dockerfile path, build arguments, aliases, and OS. Make passes these settings to `freebsd/images.sh`, which handles building, labeling, and publishing.
+- Declare Linux images with `linux_image` and list FreeBSD images in `FREEBSD_IMAGES`. `IMAGES` combines both sets. Add each image to both lists in the publish workflow.
 - Update the .NET SDK version and both architecture hashes together in `freebsd/dotnet/10/install-sdk.sh`.
 
 ## Publishing and CI
@@ -54,7 +55,8 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 | node26 | `26-freebsd<version>-r<revision>` | `26-freebsd<version>` |
 | openjdk | `25-freebsd<version>-r<revision>` | `25-freebsd<version>` |
 | postgres | `18-freebsd<version>-r<revision>` | `18-freebsd<version>` |
-| railway | `bookworm-r<revision>` | `bookworm` |
+| railway | `trixie-r<revision>` | `trixie` |
+| Linux toolchains | `<toolchain-version>-<distro>-r<revision>` | `<toolchain-version>-<distro>` |
 
 - For each image and base release, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
 - Node 24 and 26 use `NODE24_REVISION` and `NODE26_REVISION`. Both publish to the `node` repository and use `node/<release tag>` for Git tags.
@@ -123,7 +125,7 @@ release of the images with missing tags.
 2. Raise the runner's job capacity from 1 to `capacity: 4` on the current 12-core host. Each FreeBSD image job builds two architectures at once, with arm64 under QEMU. Watch memory and disk on a full run before raising capacity further.
 3. Give the runner account access to Git, GNU make, standard shell utilities, and the privileged container wrappers below. Builds execute directly on that FreeBSD host.
 4. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
-5. Commit release settings to `main` and run **Publish CI images** manually from `main`. Select `all` for the FreeBSD set (base publishes first if missing), or select a single image name. Railway must be selected by name. A single dependent image requires its configured base release to already be published. To trigger publication with a Git tag, tag a commit on `main`:
+5. Commit release settings to `main` and run **Publish CI images** manually from `main`. Select `all` for the FreeBSD set (base publishes first if missing), or select a single FreeBSD or Linux image by name. A single dependent FreeBSD image requires its configured base release to already be published. To trigger publication with a Git tag, tag a commit on `main`:
 
    ```sh
    release=node/$(gmake -s tag-node24)

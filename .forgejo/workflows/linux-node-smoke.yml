@@ -1,0 +1,34 @@
+name: Test Node 24 images with Forgejo checkout
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Linux container runner label matching the published image architecture
+        required: true
+        type: string
+
+jobs:
+  checkout:
+    runs-on: ${{ inputs.runner }}
+    strategy:
+      matrix:
+        distro: [trixie, alpine]
+    container:
+      image: git.9dev.tech/9-developers/node:24-${{ matrix.distro }}
+    steps:
+      - name: Prepare action runtime probe
+        run: |
+          cat >/tmp/check-node.cjs <<'EOF'
+          console.log(`Action runtime: ${process.version} (${process.execPath})`);
+          if (process.versions.node.split('.')[0] !== '26') process.exit(1);
+          require('node:fs').writeFileSync('/tmp/action-node-version', process.version);
+          EOF
+      - uses: actions/checkout@v4
+        env:
+          PATH: /opt/node26/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          NODE_OPTIONS: --require=/tmp/check-node.cjs
+      - name: Verify checkout and project runtime
+        run: |
+          grep '^v26\.' /tmp/action-node-version
+          git rev-parse --verify HEAD
+          node -e 'if (process.versions.node.split(".")[0] !== "24") process.exit(1)'
