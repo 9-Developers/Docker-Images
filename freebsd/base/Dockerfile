@@ -17,8 +17,7 @@ RUN env ASSUME_ALWAYS_YES=yes pkg bootstrap -f \
         ca_root_nss \
         curl \
         git \
-        node24 \
-        npm-node24 \
+        npm-node26 \
     && pkg clean -ay
 
 ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
