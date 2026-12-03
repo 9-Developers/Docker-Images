@@ -4,12 +4,14 @@
 
 - Exception to the FreeBSD release guidance below: `railway:bookworm` is a Linux
   Bookworm image built directly from the official Node image via Linuxulator.
-  Use `build-railway` / `push-railway` or the single-image workflow. It has
-  independent `BOOKWORM_*` release settings and is outside the aggregate targets.
+  Use `build-railway` / `push-railway` or select `railway` in **Publish CI images**.
+  It has independent `BOOKWORM_*` release settings and is outside the aggregate targets.
 
 - These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
-- `Makefile` is the release-settings source of truth; use make targets to pass the image-specific revisions to `freebsd/images.sh`.
-- Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`); FreeBSD targets build both amd64 and arm64. Dependent images pull both members of the configured immutable base. `gmake -j 4 build` builds the FreeBSD set against a freshly built base. Builds disable caching.
+- Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`). FreeBSD builds disable caching and build amd64 and arm64 concurrently, with `[amd64]` and `[arm64]` log prefixes. The local index is created only after both succeed.
+- A dependent build copies both members of the configured immutable base release from the registry to its own `localhost/base-for-<image>:<arch>` tags. `gmake build` builds base first and uses `BASE_SOURCE=local` for the remaining FreeBSD images.
+- After base, the aggregate `build` and `publish` targets process one image at a time by default. With `-j N`, up to N images build at once, each for two architectures: `-j 4` allows up to eight concurrent architecture builds.
+- Do not combine goals for the same image in one make invocation (e.g. `gmake -j build-rust push-rust`); both goals write the same local release tags.
 - On the amd64 runner, register the static QEMU interpreter for FreeBSD ARM64 as described in the README. ARM64 build and smoke commands bind-mount it read-only at the registered path. `gmake build-base-arm64` remains a stand-alone local probe.
 - Unprivileged FreeBSD runners use `CONTAINER_TOOL=/usr/local/bin/ci-podman` and `REGISTRY_TOOL=/usr/local/bin/ci-skopeo`. See “Rootful Podman through doas” below; all container operations must share the same rootful storage/auth.
 - The Rust, Odin, Go, and .NET Dockerfiles compile and run native smoke programs from their image's `smoke/` directory.
@@ -22,16 +24,19 @@
 
 ## Shared implementation
 
-- `freebsd/images.sh` handles build contexts, tags, labels, and publishing. Each image uses its Dockerfile directory as the build context.
+- Each image has one settings block in `Makefile`: repository, tag, Dockerfile directory (also the build context), extra build arguments, extra aliases, and OS. Make passes these settings to `freebsd/images.sh`, which handles building, labeling, and publishing.
+- To add an image, add its Makefile block and list it in `IMAGES` and, for FreeBSD images, `FREEBSD_IMAGES`. Add it to both image lists in the publish workflow.
 - Update the .NET SDK version and both architecture hashes together in `freebsd/dotnet/10/install-sdk.sh`.
 
 ## Publishing and CI
 
-- `gmake publish` builds and publishes missing FreeBSD releases; `gmake publish-existing` publishes missing releases from local storage. `gmake push-NAME` builds and publishes one image. Login requires `REGISTRY_USER` and `REGISTRY_TOKEN`.
-- FreeBSD releases are OCI indexes. Check that both platform images resolve locally before pushing; verify both platforms in the registry before copying the full release index to aliases. For a first release, select `base` in **Publish one CI image** before publishing dependent images.
-- Release tags are immutable. The publisher checks all selected remote tags and local images before pushing, then advances aliases only after release pushes succeed. Do not publish concurrently. If a push fails partway, check aliases for already-pushed tags; bulk retries skip those images. Bump the affected image's revision if it needs republishing.
-- `.forgejo/workflows/publish.yml` runs on a FreeBSD host, serializes publication, and verifies image-specific Git tags against `gmake tag-NAME`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
-- `.forgejo/workflows/publish-one.yml` shares the bulk publisher's concurrency group. Keep both workflows' image choices in sync with `IMAGES` in the Makefile.
+- `gmake push-NAME` checks the registry before building and publishing; it fails if the release tag exists. `gmake publish-NAME` does the same but skips an existing release. Login requires `REGISTRY_USER` and `REGISTRY_TOKEN`.
+- `gmake publish` publishes base first if missing. If that fails, dependent images are not attempted. If base was already published or publishes successfully, a dependent image failure does not stop the others, but the run fails overall. `gmake publish-existing` publishes missing releases from local storage.
+- FreeBSD releases are OCI indexes. Check that both platform images resolve locally before pushing; verify both platforms in the registry before copying the full release index to aliases. Release tags are immutable. If a push fails partway, check aliases for already-pushed tags; bulk retries skip those images. Bump the affected image's revision if it needs republishing.
+- `.forgejo/workflows/publish.yml` (**Publish CI images**) runs on a FreeBSD host. It accepts an `image` choice on dispatch or verifies a pushed `<repo>/<release tag>` against the Makefile and requires the tagged commit to be on `main`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
+- The `base` job precedes the per-image matrix jobs (`fail-fast: false`). Each publishing job uses its own registry auth file. Jobs within a run can execute in parallel when runner capacity exceeds 1.
+- The workflow-level group `freebsd-image-publish` (`cancel-in-progress: false`) queues simultaneous runs, including runs triggered by multiple release tags. Do not publish concurrently outside the workflow: local `gmake publish` or `gmake push-NAME` on the runner shares Podman storage and local release tags with an active workflow run.
+- Keep the workflow's matrix list at `IMAGES` minus `base`, and dispatch `options` at `all` plus `IMAGES`. `gmake check-workflow`, run by `gmake ci-validate` at the start of every workflow run, fails on drift.
 
 ## Release tags
 
@@ -45,12 +50,14 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 | odin | `<odin-version>-freebsd<version>-r<revision>` | `<odin-version>-freebsd<version>`, `freebsd<version>` |
 | dotnet | `10-freebsd<version>-r<revision>` | `10-freebsd<version>` |
 | go, rust | `1-freebsd<version>-r<revision>` | `1-freebsd<version>` |
-| node | `24-freebsd<version>-r<revision>` | `24-freebsd<version>` |
+| node24 | `24-freebsd<version>-r<revision>` | `24-freebsd<version>` |
+| node26 | `26-freebsd<version>-r<revision>` | `26-freebsd<version>` |
 | openjdk | `25-freebsd<version>-r<revision>` | `25-freebsd<version>` |
 | postgres | `18-freebsd<version>-r<revision>` | `18-freebsd<version>` |
 | railway | `bookworm-r<revision>` | `bookworm` |
 
 - For each image and base release, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
+- Node 24 and 26 use `NODE24_REVISION` and `NODE26_REVISION`. Both publish to the `node` repository and use `node/<release tag>` for Git tags.
 - The base pulls `ghcr.io/freebsd/freebsd-toolchain` by FreeBSD release and pins the resolved digest for the build. It uses FreeBSD's rolling `quarterly` package repository and upgrades inherited packages before installing more.
 - OCI labels record the source repository and commit, release tag, creation time, and upstream base digest. `/usr/local/share/ci-packages.txt` records installed FreeBSD packages. npm, rustup, and source-built tools have independent versions; public packages can change during builds, so these are not bit-for-bit reproducible snapshots.
 
@@ -80,10 +87,10 @@ export REGISTRY_TOOL=/usr/local/bin/ci-skopeo
 gmake check-tools
 gmake -j 4 build
 # Or build one image against its published base:
-gmake build-node
+gmake build-node24 # or gmake build-node26
 ```
 
-`gmake help` lists targets. Override release settings through make, for example
+`gmake help` lists targets; `gmake list-images` lists image names. Override release settings through make, for example
 `gmake RUST_REVISION=<next-revision> push-rust` (replace the placeholder). Login reads `REGISTRY_USER` and `REGISTRY_TOKEN`
 from the environment and sends the token through stdin; the account needs package
 write access to `9-Developers`.
@@ -113,18 +120,19 @@ release of the images with missing tags.
        backend: host
    ```
 
-2. Give the runner account access to Git, GNU make, standard shell utilities, and the privileged container wrappers below. Builds execute directly on that FreeBSD host.
-3. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
-4. Commit release settings to `main` and invoke **Publish FreeBSD CI images** manually from `main`, or push an individual image tag for a commit on `main`:
+2. Raise the runner's job capacity from 1 to `capacity: 4` on the current 12-core host. Each FreeBSD image job builds two architectures at once, with arm64 under QEMU. Watch memory and disk on a full run before raising capacity further.
+3. Give the runner account access to Git, GNU make, standard shell utilities, and the privileged container wrappers below. Builds execute directly on that FreeBSD host.
+4. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
+5. Commit release settings to `main` and run **Publish CI images** manually from `main`. Select `all` for the FreeBSD set (base publishes first if missing), or select a single image name. Railway must be selected by name. A single dependent image requires its configured base release to already be published. To trigger publication with a Git tag, tag a commit on `main`:
 
    ```sh
-   release=rust/$(gmake -s tag-rust)
+   release=node/$(gmake -s tag-node24)
    git tag "$release"
    git push origin "$release"
    ```
 
-The workflow checks tool access, builds base before dependent images, and removes
-its temporary registry authentication file at the end of the job.
+The workflow checks tool access and removes each job's temporary registry
+authentication file at the end of the job.
 
 ## Rootful Podman through doas
 

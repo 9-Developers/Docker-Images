@@ -1,80 +1,88 @@
 #!/bin/sh
-set -eu
+set -efu
 
 tool=${CONTAINER_TOOL:-podman}
 registry_tool=${REGISTRY_TOOL:-skopeo}
 registry=${REGISTRY:-git.9dev.tech}
 owner=${OWNER:-9-developers}
-freebsd=${FREEBSD_VERSION:-15.1}
 source_url=https://git.9dev.tech/9-Developers/Docker-Images
 architectures='amd64 arm64'
 platform_format='{{.Os}}/{{.Architecture}}'
 
-revision() {
-	case "$1" in
-	base) echo "${BASE_REVISION:?}" ;;
-	dotnet) echo "${DOTNET_REVISION:?}" ;;
-	go) echo "${GO_REVISION:?}" ;;
-	node) echo "${NODE_REVISION:?}" ;;
-	odin) echo "${ODIN_REVISION:?}" ;;
-	openjdk) echo "${OPENJDK_REVISION:?}" ;;
-	postgres) echo "${POSTGRES_REVISION:?}" ;;
-	rust) echo "${RUST_REVISION:?}" ;;
-	security) echo "${SECURITY_REVISION:?}" ;;
+validate() {
+	case "$tag" in
+	*-r*) revision=${tag##*-r} ;;
+	*) revision= ;;
+	esac
+	case "$revision" in
+	'' | 0* | *[!0-9]*)
+		echo "Invalid release tag: $tag (expected a trailing -r followed by a positive integer)" >&2
+		exit 1
+		;;
+	esac
+	case "$os" in
+	freebsd)
+		freebsd=$(printf '%s\n' "$tag" | sed -nE 's/^(.*-)?freebsd([0-9]+\.[0-9]+)-.*$/\2/p')
+		if [ -z "$freebsd" ]; then
+			echo "Invalid FreeBSD release tag: $tag (expected a freebsd<major>.<minor> component)" >&2
+			exit 1
+		fi
+		;;
+	linux)
+		if [ "$tag" != "bookworm-r$revision" ]; then
+			echo "Invalid Bookworm release tag: $tag" >&2
+			exit 1
+		fi
+		node_major=
+		for arg in $build_args; do
+			case "$arg" in NODE_MAJOR=*) node_major=${arg#NODE_MAJOR=} ;; esac
+		done
+		case "$node_major" in
+		'' | 0* | *[!0-9]*)
+			echo "Invalid Bookworm NODE_MAJOR setting: $node_major" >&2
+			exit 1
+			;;
+		esac
+		;;
 	*)
-		echo "Unknown FreeBSD image: $1" >&2
-		return 1
+		echo "Unsupported image OS: $os" >&2
+		exit 1
 		;;
 	esac
 }
-version() {
-	if [ "$1" = railway ]; then
-		printf 'bookworm-r%s' "$BOOKWORM_REVISION"
-		return
-	fi
-	number=$(revision "$1") || return 1
-	release=freebsd${freebsd}-r${number}
-	case "$1" in
-	go | rust) printf '1-%s' "$release" ;;
-	node) printf '24-%s' "$release" ;;
-	odin) printf '%s-%s' "${ODIN_VERSION:?}" "$release" ;;
-	openjdk) printf '25-%s' "$release" ;;
-	postgres) printf '18-%s' "$release" ;;
-	dotnet) printf '10-%s' "$release" ;;
-	*) printf '%s' "$release" ;;
-	esac
-}
-release_ref() {
-	release_tag=$(version "$1") || return 1
-	printf '%s/%s/%s:%s\n' "$registry" "$owner" "$1" "$release_tag"
-}
-validate() {
-	if [ "$1" = railway ]; then
-		for n in "$BOOKWORM_NODE_MAJOR" "$BOOKWORM_REVISION"; do
-			case "$n" in '' | 0* | *[!0-9]*)
-				echo "Invalid Bookworm release setting: $n" >&2
-				exit 1
-				;;
-			esac
-		done
-		return
-	fi
-	revision "$1" | grep -Eq '^[1-9][0-9]*$'
-	printf '%s\n' "$freebsd" | grep -Eq '^[0-9]+\.[0-9]+$'
-}
 
 # Only a missing manifest or repository is safe to treat as unpublished.
-published() {
-	if "$registry_tool" inspect --raw "docker://$1" >/dev/null 2>"$error"; then
+published() (
+	error=$(mktemp) || exit 2
+	trap 'rm -f "$error"' EXIT
+	trap 'exit 2' HUP INT TERM
+	if "$registry_tool" inspect --raw "docker://$ref" >/dev/null 2>"$error"; then
 		return 0
 	fi
-	if grep -Eiq 'manifest unknown|name unknown' "$error"; then return 1; fi
+	if grep -Eiq '(^|: )[[:space:]]*(manifest unknown|name unknown)(:|[[:space:]]*$)' "$error"; then
+		return 1
+	fi
+	echo "Could not check published release: $ref" >&2
 	cat "$error" >&2
-	exit 1
+	return 2
+)
+
+require_unpublished() {
+	if published; then
+		if [ "$1" = skip ]; then
+			echo "Release already exists: $ref"
+			exit 0
+		fi
+		echo "Release already exists: $ref (increment the $name revision)" >&2
+		exit 1
+	else
+		status=$?
+		[ "$status" -eq 1 ] || exit "$status"
+	fi
 }
 
 check_local_platform() {
-	actual=$("$tool" image inspect --format "$platform_format" "$1")
+	actual=$("$tool" image inspect --format "$platform_format" "$1") || return 1
 	if [ "$actual" != "freebsd/$2" ]; then
 		echo "Expected $1 to be freebsd/$2, found $actual" >&2
 		return 1
@@ -85,55 +93,45 @@ check_local_platform() {
 # pinned to the member digest, not the registry's top-level index digest.
 copy_variant() (
 	remote=$1 destination=$2 arch=$3
-	digest_file=$(mktemp)
-	trap 'rm -f "$digest_file"' EXIT
+	digest_file=$output/$arch.digest
 	"$registry_tool" --override-os freebsd --override-arch "$arch" copy --preserve-digests \
-		--digestfile "$digest_file" "docker://$remote" "containers-storage:$destination" >&2
-	pinned=${destination%:*}@$(cat "$digest_file")
-	check_local_platform "$pinned" "$arch"
+		--digestfile "$digest_file" "docker://$remote" "containers-storage:$destination" >&2 || exit 1
+	digest=$(cat "$digest_file") || exit 1
+	pinned=${destination%:*}@$digest
+	check_local_platform "$pinned" "$arch" || exit 1
 	printf '%s\n' "$pinned"
 )
 
 # Replace the local release tag only when the entire new index is ready.
 index_variants() (
-	ref=$1
-	set --
-	for arch in $architectures; do
-		id=$("$tool" image inspect --format '{{.ID}}' "$ref-$arch")
-		set -- "$@" "containers-storage:${id#sha256:}"
-	done
-	staging=$ref-index-$$
+	index_ref=$1
+	amd64_id=$(cat "$2")
+	arm64_id=$(cat "$3")
+	staging=$index_ref-index-$$
 	trap '"$tool" manifest rm --ignore "$staging" >/dev/null' EXIT
-	"$tool" manifest create "$staging" "$@"
-	"$tool" tag "$staging" "$ref"
+	"$tool" manifest create "$staging" \
+		"containers-storage:${amd64_id#sha256:}" "containers-storage:${arm64_id#sha256:}"
+	"$tool" tag "$staging" "$index_ref"
 )
 
 build_image() (
-	name=$1 ref=$2
-	shift 2
-	case "$name" in
-	railway) context=linux/railway ;;
-	node) context=freebsd/node/24 ;;
-	openjdk) context=freebsd/openjdk/25 ;;
-	postgres) context=freebsd/postgres/18 ;;
-	dotnet) context=freebsd/dotnet/10 ;;
-	*) context=freebsd/$name ;;
-	esac
+	build_ref=$1
+	shift
 	dockerfile=$(pwd)/$context/Dockerfile
-	if [ "$name" = odin ]; then
-		set -- "$@" --build-arg "ODIN_VERSION=$ODIN_VERSION" --build-arg "ODIN_SHA256=$ODIN_SHA256"
-	fi
+	for arg in $build_args; do
+		set -- "$@" --build-arg "$arg"
+	done
 	"$tool" build --no-cache "$@" \
 		--file "$dockerfile" \
 		--label "org.opencontainers.image.source=$source_url" \
 		--label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
-		--label "org.opencontainers.image.version=$(version "$name")" \
+		--label "org.opencontainers.image.version=$tag" \
 		--label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-		--tag "$ref" "$context"
+		--tag "$build_ref" "$context"
 )
 
 build_variant() (
-	name=$1 arch=$2 ref=$3
+	arch=$1 variant_ref=$2 iid_file=$3
 	set -- --platform "freebsd/$arch" --pull=never
 	if [ "$arch" = arm64 ] && [ "$(uname -m)" = amd64 ]; then
 		# QEMU re-execs itself by path when an emulated program launches a child.
@@ -149,99 +147,123 @@ build_variant() (
 			exit 1
 		}
 	else
-		base=$(release_ref base)-$arch
-		check_local_platform "$base" "$arch"
+		if [ "$base_source" = registry ]; then
+			base=$(copy_variant "$BASE_REF" "localhost/base-for-$name:$arch" "$arch")
+		else
+			base=$BASE_REF-$arch
+			check_local_platform "$base" "$arch"
+		fi
 		digest=$("$tool" image inspect --format '{{index .Labels "tech.9dev.freebsd.upstream-digest"}}' "$base")
 		base_arg=FREEBSD_CI_BASE
 	fi
-	build_image "$name" "$ref" "$@" --build-arg "$base_arg=$base" \
+	build_image "$variant_ref" "$@" --iidfile "$iid_file" --build-arg "$base_arg=$base" \
 		--label "tech.9dev.freebsd.upstream-digest=$digest"
 
-	check_local_platform "$ref" "$arch"
+	id=$(cat "$iid_file")
+	: "${id:?Build did not write an image ID for $variant_ref}"
+	check_local_platform "$id" "$arch"
 	case "$arch" in amd64) pkg_arch=amd64 ;; arm64) pkg_arch=aarch64 ;; esac
 	expected_abi=FreeBSD:${freebsd%%.*}:$pkg_arch
 	# Override service entrypoints (notably PostgreSQL) for this check.
-	abi=$("$tool" run --rm "$@" --entrypoint /bin/sh "$ref" -c 'pkg config ABI')
+	abi=$("$tool" run --rm "$@" --entrypoint /bin/sh "$id" -c 'pkg config ABI')
 	if [ "$abi" != "$expected_abi" ]; then
-		echo "Expected $ref pkg ABI $expected_abi, found $abi" >&2
+		echo "Expected $variant_ref pkg ABI $expected_abi, found $abi" >&2
 		exit 1
 	fi
-	printf 'Verified %s: platform=freebsd/%s, pkg ABI=%s\n' "$ref" "$arch" "$abi"
+	printf 'Verified %s: platform=freebsd/%s, pkg ABI=%s\n' "$variant_ref" "$arch" "$abi"
 )
 
-command=$1
-shift
-case "$command" in
-tag)
-	version "$1" && printf '\n'
-	;;
-pull-base)
-	validate base
-	ref=$(release_ref base)
-	for arch in $architectures; do
-		copy_variant "$ref" "$ref-$arch" "$arch"
+prefix_output() {
+	while IFS= read -r line || [ -n "$line" ]; do
+		printf '[%s] %s\n' "$1" "$line"
 	done
-	index_variants "$ref"
-	;;
-check-tools)
-	"$tool" info
-	"$registry_tool" --version
-	;;
-login)
-	: "${REGISTRY_USER:?REGISTRY_USER is required}"
-	: "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
-	printf '%s' "$REGISTRY_TOKEN" | "$tool" login "$registry" --username "$REGISTRY_USER" --password-stdin
-	;;
-build)
-	target=$1
-	name=$target
-	if [ "$target" = base-arm64 ]; then name=base; fi
-	validate "$name"
-	ref=$(release_ref "$name")
-	if [ "$name" = railway ]; then
-		build_image railway "$ref" --os linux --pull=always \
-			--volume "$(sysctl -n compat.linux.emul_path)/proc:/proc:ro" --build-arg "NODE_MAJOR=$BOOKWORM_NODE_MAJOR"
-		exit 0
+}
+
+stop_builds() {
+	trap '' HUP INT TERM
+	# Rootful children started through doas may not be signalable.
+	descendants=$(ps -ax -o pid= -o ppid= | awk -v root="$$" '
+		{ parent[$1] = $2 }
+		END {
+			for (pid in parent)
+				for (ancestor = parent[pid]; ancestor in parent && ancestor > 0; ancestor = parent[ancestor])
+					if (ancestor == root) { print pid; break }
+		}
+	') || descendants=
+	for pid in ${descendants:-$pids}; do
+		kill -TERM "$pid" 2>/dev/null || :
+	done
+	wait || :
+	exit 1
+}
+
+build_release() {
+	if [ "$os" = linux ]; then
+		emul_path=$(sysctl -n compat.linux.emul_path)
+		build_image "$ref" --os linux --pull=always --volume "$emul_path/proc:/proc:ro"
+		return
 	fi
 	if [ "$name" = base ]; then
 		# Resolve the rolling upstream tag once, even if the two builds take hours.
 		repo=ghcr.io/freebsd/freebsd-toolchain
 		index_digest=$("$registry_tool" inspect --no-tags --format '{{.Digest}}' "docker://$repo:$freebsd")
 		upstream=$repo@$index_digest
+	elif [ "$base_source" = registry ] || [ "$base_source" = local ]; then
+		: "${BASE_REF:?BASE_REF is required for dependent FreeBSD images}"
+	else
+		echo "Invalid BASE_SOURCE: $base_source (expected registry or local)" >&2
+		exit 1
 	fi
-	if [ "$target" = base-arm64 ]; then
-		build_variant base arm64 "localhost/base:freebsd${freebsd}-arm64-test"
-		exit 0
+	output=
+	pids=
+	interrupted=0
+	trap 'if [ -n "$output" ]; then rm -rf "$output"; fi' EXIT
+	# Defer interruption until mktemp has returned the directory to clean up.
+	trap 'interrupted=1' HUP INT TERM
+	output=$(
+		trap '' HUP INT TERM
+		mktemp -d
+	)
+	trap stop_builds HUP INT TERM
+	[ "$interrupted" -eq 0 ] || stop_builds
+	if [ "${1-}" = arm64 ]; then
+		iid_file=$(mktemp "$output/arm64.iid.XXXXXX")
+		: >"$output/arm64.digest"
+		build_variant arm64 "localhost/base:freebsd${freebsd}-arm64-test" "$iid_file" &
+		pids=$!
+		wait "$pids"
+		return
 	fi
+
 	for arch in $architectures; do
-		build_variant "$name" "$arch" "$ref-$arch"
+		mkfifo "$output/$arch"
+		: >"$output/$arch.digest"
 	done
-	index_variants "$ref"
-	;;
-missing | publish)
-	# Check every tag before pushing; fail closed on auth/network errors.
-	error=$(mktemp)
-	trap 'rm -f "$error"' EXIT HUP INT TERM
-	for name; do
-		validate "$name"
-		ref=$(release_ref "$name")
-		# Skopeo's docker transport always queries the registry, never local storage.
-		if published "$ref"; then
-			if [ "$command" = missing ]; then continue; fi
-			echo "Release already exists: $ref (increment the $name revision)" >&2
-			exit 1
-		elif [ "$command" = missing ]; then
-			printf '%s ' "$name"
-		fi
+	amd64_iid=$(mktemp "$output/amd64.iid.XXXXXX")
+	arm64_iid=$(mktemp "$output/arm64.iid.XXXXXX")
+
+	# Keep build exit statuses independent of the live output readers.
+	set -- "$amd64_iid" "$arm64_iid"
+	for arch in $architectures; do
+		prefix_output "$arch" <"$output/$arch" &
+		pids="$pids $!"
+		build_variant "$arch" "$ref-$arch" "$1" >"$output/$arch" 2>&1 &
+		pids="$pids $!"
+		shift
 	done
-	if [ "$command" = missing ]; then exit 0; fi
-	# Ensure the entire local release is available before the first push.
-	for name; do
-		ref=$(release_ref "$name")
-		if [ "$name" = railway ]; then
-			"$tool" image inspect "$ref" >/dev/null
-			continue
-		fi
+	failed=0
+	for pid in $pids; do
+		wait "$pid" || failed=1
+	done
+	[ "$failed" -eq 0 ] || exit 1
+	index_variants "$ref" "$amd64_iid" "$arm64_iid"
+}
+
+push_release() {
+	if [ "$os" = linux ]; then
+		"$tool" image inspect "$ref" >/dev/null
+		"$tool" push "$ref"
+	else
 		"$tool" manifest exists "$ref" || {
 			echo "Missing local release index: $ref" >&2
 			exit 1
@@ -251,13 +273,6 @@ missing | publish)
 			id=$("$tool" pull --policy=never --platform "freebsd/$arch" "$ref")
 			check_local_platform "$id" "$arch"
 		done
-	done
-	for name; do
-		ref=$(release_ref "$name")
-		if [ "$name" = railway ]; then
-			"$tool" push "$ref"
-			continue
-		fi
 		"$tool" manifest push --all --format oci "$ref" "docker://$ref"
 		for arch in $architectures; do
 			actual=$("$registry_tool" --override-os freebsd --override-arch "$arch" inspect \
@@ -267,16 +282,67 @@ missing | publish)
 				exit 1
 			fi
 		done
+	fi
+	for alias in "${tag%-r*}" $aliases; do
+		"$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%:*}:$alias"
 	done
-	# Advance aliases only after all releases verify; retain the published digest.
-	for name; do
-		ref=$(release_ref "$name")
-		# The moving tag drops only the final image revision (-rN).
-		"$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%-r*}"
-		if [ "$name" = odin ]; then
-			"$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%:*}:freebsd$freebsd"
-		fi
-	done
+}
+
+command=${1:?An images.sh command is required}
+case "$command" in
+check-tools)
+	"$tool" info
+	"$registry_tool" --version
+	exit
+	;;
+login)
+	: "${REGISTRY_USER:?REGISTRY_USER is required}"
+	: "${REGISTRY_TOKEN:?REGISTRY_TOKEN is required}"
+	printf '%s' "$REGISTRY_TOKEN" | "$tool" login "$registry" --username "$REGISTRY_USER" --password-stdin
+	exit
+	;;
+esac
+
+name=${IMAGE_NAME:?IMAGE_NAME is required; use the Makefile}
+tag=${IMAGE_TAG:?}
+context=${IMAGE_CONTEXT:?}
+os=${IMAGE_OS:?}
+build_args=${IMAGE_BUILD_ARGS-}
+aliases=${IMAGE_ALIASES-}
+base_source=${BASE_SOURCE:-registry}
+ref=$registry/$owner/${IMAGE_REPO:?}:$tag
+validate
+
+case "$command" in
+tag)
+	printf '%s\n' "$tag"
+	;;
+build)
+	build_release
+	;;
+build-base-arm64)
+	build_release arm64
+	;;
+published)
+	published
+	;;
+publish)
+	require_unpublished refuse
+	push_release
+	;;
+push | publish-if-missing)
+	if [ "$command" = push ]; then
+		require_unpublished refuse
+	else
+		require_unpublished skip
+	fi
+	build_release
+	require_unpublished refuse
+	push_release
+	;;
+publish-existing)
+	require_unpublished skip
+	push_release
 	;;
 *)
 	echo "Unknown command: $command" >&2

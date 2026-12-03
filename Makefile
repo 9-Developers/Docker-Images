@@ -3,75 +3,164 @@ REGISTRY_TOOL ?= skopeo
 REGISTRY ?= git.9dev.tech
 OWNER ?= 9-developers
 FREEBSD_VERSION ?= 15.1
+FREEBSD_TAG = freebsd$(FREEBSD_VERSION)
+BASE_SOURCE ?= registry
+BASE_REF = $(REGISTRY)/$(OWNER)/$(call image_repo,base):$(base_TAG)
+
 BASE_REVISION ?= 1
-DOTNET_REVISION ?= 2
-GO_REVISION ?= 2
-NODE_REVISION ?= 1
+base_TAG = $(FREEBSD_TAG)-r$(BASE_REVISION)
+
+DOTNET_REVISION ?= 1
+dotnet_TAG = 10-$(FREEBSD_TAG)-r$(DOTNET_REVISION)
+dotnet_CONTEXT = freebsd/dotnet/10
+
+GO_REVISION ?= 1
+go_TAG = 1-$(FREEBSD_TAG)-r$(GO_REVISION)
+
+NODE24_REVISION ?= 1
+node24_REPO = node
+node24_TAG = 24-$(FREEBSD_TAG)-r$(NODE24_REVISION)
+node24_CONTEXT = freebsd/node/24
+
+NODE26_REVISION ?= 1
+node26_REPO = node
+node26_TAG = 26-$(FREEBSD_TAG)-r$(NODE26_REVISION)
+node26_CONTEXT = freebsd/node/26
+
 ODIN_VERSION ?= dev-2026-10
 ODIN_SHA256 ?= f72a045c956c6fe09937d8283b9a3a69ca11197993a6cee8bdaf1ed5205e9f13
-ODIN_REVISION ?= 2
-OPENJDK_REVISION ?= 1
-POSTGRES_REVISION ?= 1
-RUST_REVISION ?= 2
-SECURITY_REVISION ?= 1
+ODIN_REVISION ?= 1
+odin_TAG = $(ODIN_VERSION)-$(FREEBSD_TAG)-r$(ODIN_REVISION)
+odin_BUILD_ARGS = ODIN_VERSION=$(ODIN_VERSION) ODIN_SHA256=$(ODIN_SHA256)
+odin_ALIASES = $(FREEBSD_TAG)
 
-export CONTAINER_TOOL REGISTRY_TOOL REGISTRY OWNER FREEBSD_VERSION
-export ODIN_VERSION ODIN_SHA256
-export BASE_REVISION DOTNET_REVISION GO_REVISION NODE_REVISION ODIN_REVISION OPENJDK_REVISION POSTGRES_REVISION RUST_REVISION SECURITY_REVISION
+OPENJDK_REVISION ?= 1
+openjdk_TAG = 25-$(FREEBSD_TAG)-r$(OPENJDK_REVISION)
+openjdk_CONTEXT = freebsd/openjdk/25
+
+POSTGRES_REVISION ?= 1
+postgres_TAG = 18-$(FREEBSD_TAG)-r$(POSTGRES_REVISION)
+postgres_CONTEXT = freebsd/postgres/18
+
+RUST_REVISION ?= 1
+rust_TAG = 1-$(FREEBSD_TAG)-r$(RUST_REVISION)
+
+SECURITY_REVISION ?= 1
+security_TAG = $(FREEBSD_TAG)-r$(SECURITY_REVISION)
+
 BOOKWORM_NODE_MAJOR ?= 24
 BOOKWORM_REVISION ?= 1
-export BOOKWORM_NODE_MAJOR BOOKWORM_REVISION
-FREEBSD_IMAGES = base dotnet go node odin openjdk postgres rust security
-IMAGES = $(FREEBSD_IMAGES) railway
+railway_TAG = bookworm-r$(BOOKWORM_REVISION)
+railway_CONTEXT = linux/railway
+railway_BUILD_ARGS = NODE_MAJOR=$(BOOKWORM_NODE_MAJOR)
+railway_OS = linux
 
-.PHONY: all help railway-tag login check-tools build build-base-arm64 pull-base publish publish-existing $(addprefix tag-,$(IMAGES)) $(addprefix build-,$(IMAGES)) $(addprefix push-,$(IMAGES))
+FREEBSD_IMAGES = base dotnet go node24 node26 odin openjdk postgres rust security
+IMAGES = $(FREEBSD_IMAGES) railway
+WORKFLOW_FILE ?= .forgejo/workflows/publish.yml
+image_targets = $(foreach action,build push publish,$(addprefix $(action)-,$(IMAGES)))
+image_action = $(firstword $(subst -, ,$*))
+image_name = $(patsubst $(image_action)-%,%,$*)
+
+export CONTAINER_TOOL REGISTRY_TOOL REGISTRY OWNER
+image_repo = $(if $($(1)_REPO),$($(1)_REPO),$(1))
+image_git_tag = $(call image_repo,$(1))/$($(1)_TAG)
+run_image = IMAGE_NAME='$(1)' IMAGE_REPO='$(call image_repo,$(1))' IMAGE_TAG='$($(1)_TAG)' \
+	IMAGE_CONTEXT='$(if $($(1)_CONTEXT),$($(1)_CONTEXT),freebsd/$(1))' \
+	IMAGE_BUILD_ARGS='$($(1)_BUILD_ARGS)' IMAGE_ALIASES='$($(1)_ALIASES)' \
+	IMAGE_OS='$(if $($(1)_OS),$($(1)_OS),freebsd)' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
+	sh freebsd/images.sh $(2)
+
+.PHONY: all help login check-tools list-images build build-base-arm64 publish publish-existing ci-validate check-workflow \
+	$(image_targets) $(addprefix tag-,$(IMAGES)) $(addprefix ci-target-,$(IMAGES))
 all: build
 help:
 	@echo "Use gmake on FreeBSD (GNU make required)."
-	@echo "build / publish / publish-existing operate on the FreeBSD release"
-	@echo "build-NAME: build one FreeBSD image for amd64 and arm64 (railway builds a single Linux image)"
+	@echo "build: build base, then the other FreeBSD images against that local base"
+	@echo "build-NAME: build one image (FreeBSD: amd64 and arm64; Railway: Linux)"
 	@echo "build-base-arm64: build and test the base image for freebsd/arm64 locally"
-	@echo "railway-tag: print the configured Railway release tag"
-	@echo "publish: build and publish missing FreeBSD release tags and their aliases"
-	@echo "publish-existing: publish missing FreeBSD tags from complete local amd64/arm64 indexes"
+	@echo "publish: build and publish missing FreeBSD releases, base first"
+	@echo "publish-existing: publish missing FreeBSD releases from complete local indexes"
+	@echo "push-NAME: build and publish one image; fail if its release already exists"
+	@echo "publish-NAME: build and publish one image if its release is missing"
 	@echo "check-tools: verify Podman and Skopeo access"
-	@echo "push-NAME: build and publish one image"
 	@echo "login: authenticate using REGISTRY_USER and REGISTRY_TOKEN"
-	@echo "Names for build-NAME, push-NAME, and tag-NAME: $(IMAGES)"
+	@echo "list-images: list the image names ($(IMAGES))"
 	@echo "tag-NAME: print the configured release tag for one image"
-railway-tag: tag-railway
+	@echo "ci-target-NAME: print the CI publication target for one image, if selected"
+	@echo "ci-validate / check-workflow: validate the CI selection and workflow image lists"
+list-images:
+	@printf '%s\n' '$(IMAGES)'
 $(addprefix tag-,$(IMAGES)): tag-%:
-	@sh freebsd/images.sh tag $*
+	@printf '%s\n' '$($*_TAG)'
 login:
 	@sh freebsd/images.sh login
 check-tools:
 	@sh freebsd/images.sh check-tools
-build:
-	@$(MAKE) BASE_TARGET=build-base $(addprefix build-,$(FREEBSD_IMAGES))
-BASE_TARGET = pull-base
-pull-base:
-	@sh freebsd/images.sh pull-base
-build-railway:
-	@sh freebsd/images.sh build railway
-build-base:
-	@sh freebsd/images.sh build base
+
+build: build-base
+	@$(MAKE) BASE_SOURCE=local $(addprefix build-,$(filter-out base,$(FREEBSD_IMAGES)))
 build-base-arm64:
-	@sh freebsd/images.sh build base-arm64
-$(addprefix build-,$(filter-out base,$(FREEBSD_IMAGES))): $(BASE_TARGET)
-	@sh freebsd/images.sh build $(@:build-%=%)
-publish:
-	@set -eu; missing=$$(sh freebsd/images.sh missing $(FREEBSD_IMAGES)); \
-	test -n "$$missing" || exit 0; \
-	base_target=pull-base; \
-	for image in $$missing; do \
-		if test "$$image" = base; then base_target=build-base; fi; \
-	done; \
-	$(MAKE) BASE_TARGET=$$base_target PENDING_IMAGES="$$missing" publish-selected
-.PHONY: publish-selected
-publish-selected: $(addprefix build-,$(PENDING_IMAGES))
-	@sh freebsd/images.sh publish $(PENDING_IMAGES)
+	@$(call run_image,base,build-base-arm64)
+$(image_targets): %:
+	@$(call run_image,$(image_name),$(if $(filter publish,$(image_action)),publish-if-missing,$(image_action)))
+publish: publish-base
+	@$(MAKE) -k $(addprefix publish-,$(filter-out base,$(FREEBSD_IMAGES)))
 publish-existing: check-tools
-	@set -eu; missing=$$(sh freebsd/images.sh missing $(FREEBSD_IMAGES)); \
-	test -n "$$missing" || exit 0; sh freebsd/images.sh publish $$missing
-$(addprefix push-,$(IMAGES)): push-%: build-%
-	@sh freebsd/images.sh publish $*
+	@set -e; $(foreach image,$(FREEBSD_IMAGES),$(call run_image,$(image),publish-existing);)
+
+$(addprefix ci-target-,$(IMAGES)): ci-target-%:
+	@case "$${GITHUB_REF-}" in \
+		refs/tags/'$(call image_git_tag,$*)') printf '%s\n' 'push-$*' ;; \
+		refs/tags/*) ;; \
+		*) case "$${PUBLISH_IMAGE-}" in \
+			'$*') printf '%s\n' 'push-$*' ;; \
+			all) $(if $(filter $*,$(FREEBSD_IMAGES)),printf '%s\n' 'publish-$*',:) ;; \
+		esac ;; \
+	esac
+
+ci-validate: check-workflow
+	@case "$${GITHUB_REF-}" in \
+		refs/tags/*) \
+			tag=$${GITHUB_REF#refs/tags/}; \
+			for release in $(foreach image,$(IMAGES),'$(call image_git_tag,$(image))'); do \
+				if [ "$$tag" = "$$release" ]; then exit 0; fi; \
+			done; \
+			printf 'No configured image release matches Git tag: %s\n' "$$tag" >&2; exit 1 ;; \
+		*) \
+			for image in all $(IMAGES); do \
+				if [ "$${PUBLISH_IMAGE-}" = "$$image" ]; then exit 0; fi; \
+			done; \
+			printf 'Invalid PUBLISH_IMAGE: "%s" (expected all or one of: %s)\n' "$${PUBLISH_IMAGE-}" '$(IMAGES)' >&2; exit 1 ;; \
+	esac
+
+check-workflow:
+	@awk -v matrix='$(filter-out base,$(IMAGES))' -v options='all $(IMAGES)' '\
+		function check(label, count, values, expected,    items, wanted, n, m, i, j, found, valid) { \
+			if (count != 1) { \
+				printf "%s: %s list count mismatch\n- expected: 1\n+ actual:   %d\n", FILENAME, label, count; \
+				return 1; \
+			} \
+			n = split(values, items, /[[:space:]]*,[[:space:]]*/); \
+			m = split(expected, wanted, " "); \
+			valid = (n == m); \
+			for (i = 1; i <= m; i++) { \
+				found = 0; \
+				for (j = 1; j <= n; j++) if (items[j] == wanted[i]) found++; \
+				if (found != 1) valid = 0; \
+			} \
+			if (valid) return 0; \
+			printf "%s: %s list mismatch\n- expected: %s\n+ actual:   %s\n", FILENAME, label, expected, values; \
+			return 1; \
+		} \
+		/^[[:space:]]*image: \[[^]]*\][[:space:]]*$$/ { \
+			matrix_count++; sub(/^[^[]*\[/, ""); sub(/\][[:space:]]*$$/, ""); matrix_values = $$0; \
+		} \
+		/^[[:space:]]*options: \[[^]]*\][[:space:]]*$$/ { \
+			options_count++; sub(/^[^[]*\[/, ""); sub(/\][[:space:]]*$$/, ""); options_values = $$0; \
+		} \
+		END { \
+			failed = check("image", matrix_count, matrix_values, matrix); \
+			failed += check("options", options_count, options_values, options); \
+			if (failed) exit 1; \
+		}' '$(WORKFLOW_FILE)' >&2

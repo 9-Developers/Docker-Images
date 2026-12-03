@@ -19,6 +19,7 @@ Packages:
 - `dotnet:10-freebsd15.1`: .NET 10 LTS toolchain
 - `go:1-freebsd15.1`: Go 1.x toolchain
 - `node:24-freebsd15.1`: Node 24 LTS and npm
+- `node:26-freebsd15.1`: Node 26 and npm
 - `odin:dev-2026-10-freebsd15.1`: Odin `dev-2026-10` and `odinfmt`
 - `openjdk:25-freebsd15.1`: OpenJDK 25 LTS
 - `postgres:18-freebsd15.1`: PostgreSQL 18 database service for integration tests
@@ -69,7 +70,7 @@ example in [binmiscctl(8)](<https://man.freebsd.org/binmiscctl(8)>) with
 mounts `/usr/local/bin/qemu-aarch64-static` read-only at the same path inside
 the jail. If your registered interpreter uses a different path, set
 `QEMU_AARCH64_STATIC` to that absolute path in the environment for local builds
-or as a repository Actions variable for the publish workflows.
+or as a repository Actions variable for the publish workflow.
 
 From the repository root, using the runner's wrappers:
 
@@ -86,15 +87,15 @@ FreeBSD 15, `FreeBSD:15:aarch64`).
 
 ### Publishing a FreeBSD image
 
-To bootstrap, run **Publish one CI image** from `main` and select **`base`**.
+To publish only the base, run **Publish CI images** from `main` and select `base`.
 This publishes only `base`, building both architectures from the
 upstream FreeBSD toolchain. The workflow checks that the registry serves both
 platforms at the release tag before updating its `freebsd<version>` alias.
-Once that succeeds, publish another image individually or run the bulk workflow.
+A single dependent image requires its configured base release to already be published.
 
 Each image has its own revision in `Makefile`. For a Rust-only change, bump
 `RUST_REVISION`, commit it with the change on `main`, and select `rust` in
-**Publish one CI image**, or push an image-specific Git tag:
+**Publish CI images**, or push an image-specific Git tag:
 
 ```sh
 tag="rust/$(gmake -s tag-rust)"
@@ -102,16 +103,17 @@ git tag "$tag"
 git push origin "$tag"
 ```
 
-On the configured FreeBSD runner, `gmake push-rust` performs the same release:
-it pulls both variants of the immutable base selected by `BASE_REVISION`, runs
-the Rust build and smoke checks against each matching base, and publishes them
+On the configured FreeBSD runner, `gmake push-rust` fails before building if the
+Rust release tag already exists. Otherwise, it pulls both variants of the immutable
+base selected by `BASE_REVISION`, runs the Rust build and smoke checks against
+each matching base, and publishes them
 under one Rust release tag and moving alias. To adopt a changed base or shared
 toolchain in other images, bump each affected image's revision too.
 
-For a coordinated release, manually run **Publish FreeBSD CI images** from
-`main` (or `gmake publish` on the runner). It checks the registry and builds
+For a coordinated release, run **Publish CI images** from `main` and select
+`all` (or run `gmake -j 4 publish` on the runner). This checks the registry and builds
 and publishes only missing FreeBSD tags, building base first if its tag is missing.
-To publish images already built by `gmake build` on the runner, use
+To publish images already built by `gmake -j 4 build` on the runner, use
 `gmake publish-existing`; it requires both architectures in each local release index.
 
 ### Railway deployments on Debian Bookworm
@@ -136,11 +138,11 @@ Use `crane` to inspect or copy registry images without a local container daemon.
 
 Run `gmake build-railway` on the FreeBSD runner with Linuxulator enabled.
 The build uses native-architecture Linux binaries and tests Node, Rust, and both
-SQLx CLI entry points during the build. To publish, select `railway` in **Publish one CI image**.
+SQLx CLI entry points during the build. To publish, select `railway` in **Publish CI images**.
 This image is released separately from the aggregate FreeBSD build and publish.
 
 Increment `BOOKWORM_REVISION` in the Makefile for each Bookworm rebuild,
-including when changing `BOOKWORM_NODE_MAJOR`. Run `gmake railway-tag` to print
+including when changing `BOOKWORM_NODE_MAJOR`. Run `gmake tag-railway` to print
 the release tag configured for this checkout. The publisher pushes the
 immutable `bookworm-r<revision>` tag before advancing `bookworm`.
 
@@ -169,7 +171,7 @@ jobs:
 On first startup the image requires `POSTGRES_PASSWORD`; `POSTGRES_USER`
 defaults to `postgres`, and `POSTGRES_DB` defaults to the user name. A new
 service container gets an empty cluster. The moving alias is `18-freebsd15.1`.
-To publish just this image, run **Publish one CI image**
+To publish just this image, run **Publish CI images**
 from `main` and select `postgres`. This pulls the configured base and pushes
 only Postgres. After publishing, run **Test PostgreSQL service from Rust on FreeBSD**
 to check DNS, readiness, and an authenticated `SELECT 1` against the moving alias.

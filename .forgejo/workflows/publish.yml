@@ -1,26 +1,25 @@
-name: Publish FreeBSD CI images
+name: Publish CI images
 
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: Image to publish (all selects the FreeBSD images; select railway separately)
+        type: choice
+        required: true
+        default: all
+        options: [all, base, dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security]
   push:
     tags:
-      - "base/freebsd*-r*"
-      - "dotnet/*-freebsd*-r*"
-      - "go/*-freebsd*-r*"
-      - "node/*-freebsd*-r*"
-      - "odin/*-freebsd*-r*"
-      - "openjdk/*-freebsd*-r*"
-      - "postgres/*-freebsd*-r*"
-      - "railway/bookworm-r*"
-      - "rust/*-freebsd*-r*"
-      - "security/freebsd*-r*"
+      - '*/*-r*'
 
+# Forgejo only enforces workflow-level groups, so runs are serialized while image jobs within a run execute in parallel.
 concurrency:
   group: freebsd-image-publish
   cancel-in-progress: false
 
 jobs:
-  publish:
+  base:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: freebsd-image-publish
     env:
@@ -56,42 +55,108 @@ jobs:
               ;;
           esac
           git clean -ffd
-      - name: Select release target
-        id: release
+      - name: Validate release selection
         shell: sh
         env:
-          REF: ${{ github.ref }}
+          PUBLISH_IMAGE: ${{ inputs.image }}
+        run: gmake ci-validate
+      - name: Select release target
+        id: select
+        shell: sh
+        env:
+          PUBLISH_IMAGE: ${{ inputs.image }}
         run: |
           set -eu
-          case "$REF" in
-            refs/tags/*)
-              tag=${REF#refs/tags/}
-              image=${tag%%/*}
-              expected=$(gmake -s "tag-$image")
-              test "$tag" = "$image/$expected"
-              echo "target=push-$image" >> "$GITHUB_OUTPUT"
-              ;;
-            *) echo "target=publish" >> "$GITHUB_OUTPUT" ;;
-          esac
+          target=$(gmake -s ci-target-base)
+          printf 'target=%s\n' "$target" >> "$GITHUB_OUTPUT"
       - name: Check privileged container tools
+        if: steps.select.outputs.target != ''
         shell: sh
         run: gmake check-tools
       - name: Log in
+        if: steps.select.outputs.target != ''
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/ci-registry-auth.json
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-base.json
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: gmake login
-      - name: Build, verify, and publish releases (amd64 and arm64 for FreeBSD)
+      - name: Build, verify, and publish image
+        if: steps.select.outputs.target != ''
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/ci-registry-auth.json
-          TARGET: ${{ steps.release.outputs.target }}
-        run: gmake -j 4 "$TARGET"
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-base.json
+          TARGET: ${{ steps.select.outputs.target }}
+        run: gmake "$TARGET"
       - name: Remove registry credentials
         if: always()
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/ci-registry-auth.json
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-base.json
+        run: rm -f "$REGISTRY_AUTH_FILE"
+
+  images:
+    name: ${{ matrix.image }}
+    needs: base
+    runs-on: freebsd-image-publish
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security]
+    env:
+      CONTAINER_TOOL: /usr/local/bin/ci-podman
+      REGISTRY_TOOL: /usr/local/bin/ci-skopeo
+      QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
+    steps:
+      # Avoid JavaScript actions' platform-specific Node binaries.
+      - name: Checkout
+        shell: sh
+        env:
+          CHECKOUT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git init
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')
+          git -c "http.extraHeader=Authorization: Basic $auth" fetch --depth=1 \
+            "https://git.9dev.tech/$REPOSITORY.git" "$COMMIT"
+          git checkout --force --detach FETCH_HEAD
+          git clean -ffd
+      - name: Select release target
+        id: select
+        shell: sh
+        env:
+          IMAGE: ${{ matrix.image }}
+          PUBLISH_IMAGE: ${{ inputs.image }}
+        run: |
+          set -eu
+          target=$(gmake -s "ci-target-$IMAGE")
+          printf 'target=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - name: Check privileged container tools
+        if: steps.select.outputs.target != ''
+        shell: sh
+        run: gmake check-tools
+      - name: Log in
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: gmake login
+      - name: Build, verify, and publish image
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
+          TARGET: ${{ steps.select.outputs.target }}
+        run: gmake "$TARGET"
+      - name: Remove registry credentials
+        if: always()
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
         run: rm -f "$REGISTRY_AUTH_FILE"
