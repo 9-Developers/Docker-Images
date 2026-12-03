@@ -23,7 +23,11 @@ jobs:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: image/freebsd
     outputs:
-      linux: ${{ steps.linux.outputs.selected }}
+      base: ${{ steps.jobs.outputs.base }}
+      freebsd: ${{ steps.jobs.outputs.freebsd }}
+      freebsd_images: ${{ steps.jobs.outputs.freebsd_images }}
+      linux: ${{ steps.jobs.outputs.linux }}
+      linux_images: ${{ steps.jobs.outputs.linux_images }}
     steps:
       # Avoid JavaScript actions' platform-specific Node binaries.
       - name: Checkout
@@ -58,22 +62,20 @@ jobs:
         env:
           PUBLISH_IMAGE: ${{ inputs.image }}
         run: gmake ci-validate
-      # Skip the Debian jobs entirely for FreeBSD-only releases, so an offline Debian runner cannot hold the queue.
-      - name: Check for selected Linux images
-        id: linux
+      # Start jobs only for selected images, so unselected images never check out the repository
+      # and FreeBSD-only releases never wait on the Debian runners.
+      - name: Select release jobs
+        id: jobs
         shell: sh
         env:
           PUBLISH_IMAGE: ${{ inputs.image }}
         run: |
           set -eu
-          selected=false
-          for image in $(gmake -s list-linux-images); do
-            if [ -n "$(gmake -s "ci-target-$image")" ]; then selected=true; fi
-          done
-          printf 'selected=%s\n' "$selected" >> "$GITHUB_OUTPUT"
+          gmake -s ci-matrix | tee -a "$GITHUB_OUTPUT"
 
   base:
     needs: validate
+    if: needs.validate.outputs.base == 'true'
     runs-on: image/freebsd
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
@@ -133,12 +135,14 @@ jobs:
 
   freebsd:
     name: ${{ matrix.freebsd_image }}
-    needs: base
+    # Run after base publishes, or without it when base was not selected.
+    needs: [validate, base]
+    if: ${{ !cancelled() && needs.validate.result == 'success' && (needs.base.result == 'success' || needs.base.result == 'skipped') && needs.validate.outputs.freebsd == 'true' }}
     runs-on: image/freebsd
     strategy:
       fail-fast: false
       matrix:
-        freebsd_image: [dotnet, go, node24, node26, odin, openjdk, postgres, rust, security]
+        freebsd_image: ${{ fromJSON(needs.validate.outputs.freebsd_images) }}
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo
@@ -206,7 +210,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        linux_image: [dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, railway, rust-trixie]
+        linux_image: ${{ fromJSON(needs.validate.outputs.linux_images) }}
         arch: [amd64, arm64]
     steps:
       - name: Checkout
@@ -271,7 +275,7 @@ jobs:
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-${{ matrix.arch }}.json
         run: rm -f "$REGISTRY_AUTH_FILE"
 
-  # Run for every image even if another image failed; index-NAME checks that both architectures exist.
+  # Run for every selected image even if another image failed; index-NAME checks that both architectures exist.
   linux-index:
     name: ${{ matrix.linux_image }} (index)
     needs: [validate, linux]
@@ -281,7 +285,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        linux_image: [dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, railway, rust-trixie]
+        linux_image: ${{ fromJSON(needs.validate.outputs.linux_images) }}
     steps:
       - name: Checkout
         shell: sh

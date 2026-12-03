@@ -38,7 +38,7 @@ published() (
 	if "$registry_tool" inspect --raw "docker://$1" >/dev/null 2>"$error"; then
 		return 0
 	fi
-	if grep -Eiq '(^|: )[[:space:]]*(manifest unknown|name unknown)(:|[[:space:]]*$)' "$error"; then
+	if grep -Eiq '(^|: )[[:space:]]*(manifest unknown|name unknown)(:|"|[[:space:]]*$)' "$error"; then
 		return 1
 	fi
 	echo "Could not check published release: $1" >&2

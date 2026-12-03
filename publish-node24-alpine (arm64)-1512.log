@@ -1,0 +1,20 @@
+2026-12-03T05:21:10.1812733Z Runner ff049adb-c48f-43df-b45a-1155e370b39b (version:v12.13.3) received task 1512 of job linux, triggered by event: workflow_dispatch
+2026-12-03T05:21:10.1863113Z workflow prepared
+2026-12-03T05:21:10.1867500Z 'runs-on' key not defined in Publish CI images/validate
+2026-12-03T05:21:10.1911745Z 🧪  Matrix: map[arch:arm64 linux_image:node24-alpine]
+2026-12-03T05:21:10.1918359Z ⭐ Run Main Checkout
+2026-12-03T05:21:10.2112982Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-12-03T05:21:10.2114465Z hint: is subject to change. To configure the initial branch name to use in all
+2026-12-03T05:21:10.2114549Z hint: of your new repositories, which will suppress this warning, call:
+2026-12-03T05:21:10.2114612Z hint:
+2026-12-03T05:21:10.2114678Z hint: 	git config --global init.defaultBranch <name>
+2026-12-03T05:21:10.2114740Z hint:
+2026-12-03T05:21:10.2114789Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-12-03T05:21:10.2114840Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-12-03T05:21:10.2114900Z hint:
+2026-12-03T05:21:10.2114942Z hint: 	git branch -m <name>
+2026-12-03T05:21:10.2115035Z Initialized empty Git repository in /home/runner/.cache/act/7415e66daa17cc20/hostexecutor/.git/
+2026-12-03T05:22:40.4490313Z fatal: unable to access 'https://git.9dev.tech/9-Developers/Docker-Images.git/': The requested URL returned error: 522
+2026-12-03T05:22:40.4584311Z ⚙️ [runner]: RUN exit status 128
+2026-12-03T05:22:40.4657938Z 🏁  Job failed
+2026-12-03T05:22:40.4685492Z Job 'node24-alpine (arm64)' failed

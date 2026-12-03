@@ -110,7 +110,7 @@ run_image = IMAGE_NAME='$(1)' IMAGE_REPO='$(call image_repo,$(1))' IMAGE_TAG='$(
 	IMAGE_OS='$(call image_os,$(1))' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
 	sh $(call image_os,$(1))/images.sh $(2)
 
-.PHONY: all help login check-tools list-images list-linux-images build build-base-arm64 publish publish-existing ci-validate check-workflow \
+.PHONY: all help login check-tools list-images list-linux-images build build-base-arm64 publish publish-existing ci-matrix ci-validate check-workflow \
 	$(image_targets) $(addprefix tag-,$(IMAGES)) $(addprefix ci-target-,$(IMAGES))
 all: build
 help:
@@ -129,7 +129,8 @@ help:
 	@echo "list-images: list the image names ($(IMAGES))"
 	@echo "tag-NAME: print the configured release tag for one image"
 	@echo "ci-target-NAME: print the CI publication target for one image, if selected"
-	@echo "ci-validate / check-workflow: validate the CI selection and workflow image lists"
+	@echo "ci-matrix: print the CI job selection as GITHUB_OUTPUT lines"
+	@echo "ci-validate / check-workflow: validate the CI selection and workflow dispatch options"
 list-images:
 	@printf '%s\n' '$(IMAGES)'
 list-linux-images:
@@ -162,6 +163,26 @@ $(addprefix ci-target-,$(IMAGES)): ci-target-%:
 		esac ;; \
 	esac
 
+# Print GITHUB_OUTPUT lines for the selected publish jobs. Forgejo can block a run on an
+# empty dynamic matrix, so an unselected matrix gets a placeholder and its job's if skips it.
+ci-matrix:
+	@set -e; \
+	selected() { \
+		items=; \
+		for image in "$$@"; do \
+			target=$$($(MAKE) -s --no-print-directory "ci-target-$$image"); \
+			if [ -n "$$target" ]; then items="$${items:+$$items,}\"$$image\""; fi; \
+		done; \
+		printf '%s' "$$items"; \
+	}; \
+	output() { \
+		if [ -n "$$2" ]; then printf '%s=true\n%s_images=[%s]\n' "$$1" "$$1" "$$2"; \
+		else printf '%s=false\n%s_images=["none"]\n' "$$1" "$$1"; fi; \
+	}; \
+	if [ -n "$$(selected base)" ]; then echo base=true; else echo base=false; fi; \
+	output freebsd "$$(selected $(filter-out base,$(FREEBSD_IMAGES)))"; \
+	output linux "$$(selected $(LINUX_IMAGES))"
+
 ci-validate: check-workflow
 	@case "$${GITHUB_REF-}" in \
 		refs/tags/*) \
@@ -178,7 +199,7 @@ ci-validate: check-workflow
 	esac
 
 check-workflow:
-	@awk -v freebsd='$(filter-out base,$(FREEBSD_IMAGES))' -v linux='$(LINUX_IMAGES)' -v options='all $(IMAGES)' '\
+	@awk -v options='all $(IMAGES)' '\
 		function count(label, actual, expected) { \
 			if (actual == expected) return 0; \
 			printf "%s: %s list count mismatch\n- expected: %d\n+ actual:   %d\n", FILENAME, label, expected, actual; \
@@ -200,18 +221,10 @@ check-workflow:
 			printf "%s:%d: %s list mismatch\n- expected: %s\n+ actual:   %s\n", FILENAME, FNR, label, expected, values; \
 			return 1; \
 		} \
-		/^[[:space:]]*freebsd_image: \[[^]]*\][[:space:]]*$$/ { \
-			freebsd_count++; failed += check("freebsd_image", list(), freebsd); \
-		} \
-		/^[[:space:]]*linux_image: \[[^]]*\][[:space:]]*$$/ { \
-			linux_count++; failed += check("linux_image", list(), linux); \
-		} \
 		/^[[:space:]]*options: \[[^]]*\][[:space:]]*$$/ { \
 			options_count++; failed += check("options", list(), options); \
 		} \
 		END { \
-			failed += count("freebsd_image", freebsd_count, 1); \
-			failed += count("linux_image", linux_count, 2); \
 			failed += count("options", options_count, 1); \
 			if (failed) exit 1; \
 		}' '$(WORKFLOW_FILE)' >&2
