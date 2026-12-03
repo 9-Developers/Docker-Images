@@ -4,28 +4,26 @@ on:
   workflow_dispatch:
     inputs:
       image:
-        description: Image to publish (all selects the FreeBSD images; select Linux images individually)
+        description: Image to publish (all selects every FreeBSD and Linux image)
         type: choice
         required: true
         default: all
-        options: [all, base, dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security, dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, rust-trixie]
+        options: [all, base, dotnet, go, node24, node26, odin, openjdk, postgres, rust, security, dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, railway, rust-trixie]
   push:
     tags:
       - '*/*-r*'
 
 # Forgejo only enforces workflow-level groups, so runs are serialized while image jobs within a run execute in parallel.
 concurrency:
-  group: freebsd-image-publish
+  group: image-publish
   cancel-in-progress: false
 
 jobs:
-  base:
+  validate:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
-    runs-on: freebsd-image-publish
-    env:
-      CONTAINER_TOOL: /usr/local/bin/ci-podman
-      REGISTRY_TOOL: /usr/local/bin/ci-skopeo
-      QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
+    runs-on: image/freebsd
+    outputs:
+      linux: ${{ steps.linux.outputs.selected }}
     steps:
       # Avoid JavaScript actions' platform-specific Node binaries.
       - name: Checkout
@@ -60,6 +58,44 @@ jobs:
         env:
           PUBLISH_IMAGE: ${{ inputs.image }}
         run: gmake ci-validate
+      # Skip the Debian jobs entirely for FreeBSD-only releases, so an offline Debian runner cannot hold the queue.
+      - name: Check for selected Linux images
+        id: linux
+        shell: sh
+        env:
+          PUBLISH_IMAGE: ${{ inputs.image }}
+        run: |
+          set -eu
+          selected=false
+          for image in $(gmake -s list-linux-images); do
+            if [ -n "$(gmake -s "ci-target-$image")" ]; then selected=true; fi
+          done
+          printf 'selected=%s\n' "$selected" >> "$GITHUB_OUTPUT"
+
+  base:
+    needs: validate
+    runs-on: image/freebsd
+    env:
+      CONTAINER_TOOL: /usr/local/bin/ci-podman
+      REGISTRY_TOOL: /usr/local/bin/ci-skopeo
+      QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
+    steps:
+      - name: Checkout
+        shell: sh
+        env:
+          CHECKOUT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git init
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')
+          git -c "http.extraHeader=Authorization: Basic $auth" fetch --depth=1 \
+            "https://git.9dev.tech/$REPOSITORY.git" "$COMMIT"
+          git checkout --force --detach FETCH_HEAD
+          git clean -ffd
       - name: Select release target
         id: select
         shell: sh
@@ -95,20 +131,19 @@ jobs:
           REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-base.json
         run: rm -f "$REGISTRY_AUTH_FILE"
 
-  images:
-    name: ${{ matrix.image }}
+  freebsd:
+    name: ${{ matrix.freebsd_image }}
     needs: base
-    runs-on: freebsd-image-publish
+    runs-on: image/freebsd
     strategy:
       fail-fast: false
       matrix:
-        image: [dotnet, go, node24, node26, odin, openjdk, postgres, railway, rust, security, dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, rust-trixie]
+        freebsd_image: [dotnet, go, node24, node26, odin, openjdk, postgres, rust, security]
     env:
       CONTAINER_TOOL: /usr/local/bin/ci-podman
       REGISTRY_TOOL: /usr/local/bin/ci-skopeo
       QEMU_AARCH64_STATIC: ${{ vars.QEMU_AARCH64_STATIC }}
     steps:
-      # Avoid JavaScript actions' platform-specific Node binaries.
       - name: Checkout
         shell: sh
         env:
@@ -129,7 +164,7 @@ jobs:
         id: select
         shell: sh
         env:
-          IMAGE: ${{ matrix.image }}
+          IMAGE: ${{ matrix.freebsd_image }}
           PUBLISH_IMAGE: ${{ inputs.image }}
         run: |
           set -eu
@@ -143,7 +178,7 @@ jobs:
         if: steps.select.outputs.target != ''
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.freebsd_image }}.json
           REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
           REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: gmake login
@@ -151,12 +186,151 @@ jobs:
         if: steps.select.outputs.target != ''
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.freebsd_image }}.json
           TARGET: ${{ steps.select.outputs.target }}
         run: gmake "$TARGET"
       - name: Remove registry credentials
         if: always()
         shell: sh
         env:
-          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.image }}.json
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.freebsd_image }}.json
+        run: rm -f "$REGISTRY_AUTH_FILE"
+
+  # Each architecture builds natively and pushes <release>-<arch>; linux-index publishes the release.
+  linux:
+    name: ${{ matrix.linux_image }} (${{ matrix.arch }})
+    needs: validate
+    if: needs.validate.outputs.linux == 'true'
+    runs-on: image/debian/${{ matrix.arch }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        linux_image: [dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, railway, rust-trixie]
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        shell: sh
+        env:
+          CHECKOUT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git init
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')
+          git -c "http.extraHeader=Authorization: Basic $auth" fetch --depth=1 \
+            "https://git.9dev.tech/$REPOSITORY.git" "$COMMIT"
+          git checkout --force --detach FETCH_HEAD
+          git clean -ffd
+      - name: Select release target
+        id: select
+        shell: sh
+        env:
+          IMAGE: ${{ matrix.linux_image }}
+          PUBLISH_IMAGE: ${{ inputs.image }}
+        run: |
+          set -eu
+          target=$(make -s "ci-target-$IMAGE")
+          printf 'target=%s\n' "$target" >> "$GITHUB_OUTPUT"
+      - name: Check container tools
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -eu
+          make check-tools
+          actual=$(podman info --format '{{.Host.Arch}}')
+          if [ "$actual" != "$ARCH" ]; then
+            printf 'Expected a linux/%s runner, found %s\n' "$ARCH" "$actual" >&2
+            exit 1
+          fi
+      - name: Log in
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-${{ matrix.arch }}.json
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: make login
+      - name: Build, verify, and publish architecture image
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-${{ matrix.arch }}.json
+          TARGET: ${{ steps.select.outputs.target }}
+          LINUX_ARCH: ${{ matrix.arch }}
+        run: make "$TARGET"
+      - name: Remove registry credentials
+        if: always()
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-${{ matrix.arch }}.json
+        run: rm -f "$REGISTRY_AUTH_FILE"
+
+  # Run for every image even if another image failed; index-NAME checks that both architectures exist.
+  linux-index:
+    name: ${{ matrix.linux_image }} (index)
+    needs: [validate, linux]
+    if: ${{ !cancelled() && needs.validate.result == 'success' && needs.validate.outputs.linux == 'true' }}
+    runs-on: image/debian/amd64
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        linux_image: [dotnet-noble, dotnet-alpine, go-trixie, node24-trixie, node24-alpine, node26-trixie, node26-alpine, odin-trixie, railway, rust-trixie]
+    steps:
+      - name: Checkout
+        shell: sh
+        env:
+          CHECKOUT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -eu
+          mkdir -p "$GITHUB_WORKSPACE"
+          cd "$GITHUB_WORKSPACE"
+          git init
+          auth=$(printf 'x-access-token:%s' "$CHECKOUT_TOKEN" | base64 | tr -d '\n')
+          git -c "http.extraHeader=Authorization: Basic $auth" fetch --depth=1 \
+            "https://git.9dev.tech/$REPOSITORY.git" "$COMMIT"
+          git checkout --force --detach FETCH_HEAD
+          git clean -ffd
+      - name: Select release target
+        id: select
+        shell: sh
+        env:
+          IMAGE: ${{ matrix.linux_image }}
+          PUBLISH_IMAGE: ${{ inputs.image }}
+        run: |
+          set -eu
+          target=$(make -s "ci-target-$IMAGE")
+          printf 'target=%s\n' "${target:+index-$IMAGE}" >> "$GITHUB_OUTPUT"
+      - name: Check container tools
+        if: steps.select.outputs.target != ''
+        shell: sh
+        run: make check-tools
+      - name: Log in
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-index.json
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER }}
+          REGISTRY_TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: make login
+      - name: Publish release index
+        if: steps.select.outputs.target != ''
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-index.json
+          TARGET: ${{ steps.select.outputs.target }}
+        run: make "$TARGET"
+      - name: Remove registry credentials
+        if: always()
+        shell: sh
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/registry-auth-${{ matrix.linux_image }}-index.json
         run: rm -f "$REGISTRY_AUTH_FILE"

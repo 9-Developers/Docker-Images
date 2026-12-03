@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: Linux container runner label matching the published image architecture
+        description: Linux container runner label (run once for amd64 and once for arm64)
         required: true
         type: string
 

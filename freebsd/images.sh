@@ -28,18 +28,8 @@ validate() {
 			exit 1
 		fi
 		;;
-	linux)
-		release=${tag%-r*}
-		case "${release##*-}" in
-		trixie | alpine | noble) ;;
-		*)
-			echo "Invalid Linux release tag: $tag" >&2
-			exit 1
-			;;
-		esac
-		;;
 	*)
-		echo "Unsupported image OS: $os" >&2
+		echo "Unsupported image OS for freebsd/images.sh: $os" >&2
 		exit 1
 		;;
 	esac
@@ -192,11 +182,6 @@ stop_builds() {
 }
 
 build_release() {
-	if [ "$os" = linux ]; then
-		emul_path=$(sysctl -n compat.linux.emul_path)
-		build_image "$ref" --os linux --pull=always --volume "$emul_path/proc:/proc:ro"
-		return
-	fi
 	if [ "$name" = base ]; then
 		# Resolve the rolling upstream tag once, even if the two builds take hours.
 		repo=ghcr.io/freebsd/freebsd-toolchain
@@ -254,29 +239,24 @@ build_release() {
 }
 
 push_release() {
-	if [ "$os" = linux ]; then
-		"$tool" image inspect "$ref" >/dev/null
-		"$tool" push "$ref"
-	else
-		"$tool" manifest exists "$ref" || {
-			echo "Missing local release index: $ref" >&2
+	"$tool" manifest exists "$ref" || {
+		echo "Missing local release index: $ref" >&2
+		exit 1
+	}
+	for arch in $architectures; do
+		# Resolve the index entry to a local image ID without contacting the registry.
+		id=$("$tool" pull --policy=never --platform "freebsd/$arch" "$ref")
+		check_local_platform "$id" "$arch"
+	done
+	"$tool" manifest push --all --format oci "$ref" "docker://$ref"
+	for arch in $architectures; do
+		actual=$("$registry_tool" --override-os freebsd --override-arch "$arch" inspect \
+			--no-tags --format "$platform_format" "docker://$ref")
+		if [ "$actual" != "freebsd/$arch" ]; then
+			echo "Expected remote $ref to provide freebsd/$arch, found $actual" >&2
 			exit 1
-		}
-		for arch in $architectures; do
-			# Resolve the index entry to a local image ID without contacting the registry.
-			id=$("$tool" pull --policy=never --platform "freebsd/$arch" "$ref")
-			check_local_platform "$id" "$arch"
-		done
-		"$tool" manifest push --all --format oci "$ref" "docker://$ref"
-		for arch in $architectures; do
-			actual=$("$registry_tool" --override-os freebsd --override-arch "$arch" inspect \
-				--no-tags --format "$platform_format" "docker://$ref")
-			if [ "$actual" != "freebsd/$arch" ]; then
-				echo "Expected remote $ref to provide freebsd/$arch, found $actual" >&2
-				exit 1
-			fi
-		done
-	fi
+		fi
+	done
 	for alias in "${tag%-r*}" $aliases; do
 		"$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%:*}:$alias"
 	done

@@ -50,50 +50,71 @@ security_TAG = $(FREEBSD_TAG)-r$(SECURITY_REVISION)
 
 # These images build from upstream language images. Use the repository context
 # so both OS families can exercise the same language smoke programs.
+# Arguments: name, repository, version prefix, distro, revision variable, build arguments.
 define linux_image
-$(1)_REVISION ?= 1
-$(1)_TAG = $(if $(3),$(3)-)$(4)-r$$($(1)_REVISION)
+$(1)_TAG = $(if $(3),$(3)-)$(4)-r$$($(5))
 $(1)_REPO = $(2)
 $(1)_OS = linux
 $(1)_CONTEXT = .
 $(1)_DOCKERFILE = linux/$(2)/Dockerfile
-$(1)_BUILD_ARGS = $(5)
+$(1)_BUILD_ARGS = $(6)
 LINUX_IMAGES += $(1)
 endef
 
-$(eval $(call linux_image,dotnet-noble,dotnet,10,noble,SDK_DISTRO=noble NODE_DISTRO=bookworm))
-$(eval $(call linux_image,dotnet-alpine,dotnet,10,alpine,SDK_DISTRO=alpine3.24 NODE_DISTRO=alpine3.24))
-$(eval $(call linux_image,go-trixie,go,1,trixie))
-$(eval $(call linux_image,node24-trixie,node,24,trixie,NODE_MAJOR=24 NODE_DISTRO=trixie))
-$(eval $(call linux_image,node24-alpine,node,24,alpine,NODE_MAJOR=24 NODE_DISTRO=alpine3.24))
-$(eval $(call linux_image,node26-trixie,node,26,trixie,NODE_MAJOR=26 NODE_DISTRO=trixie))
-$(eval $(call linux_image,node26-alpine,node,26,alpine,NODE_MAJOR=26 NODE_DISTRO=alpine3.24))
-$(eval $(call linux_image,odin-trixie,odin,$(ODIN_VERSION),trixie,$(odin_BUILD_ARGS)))
-$(eval $(call linux_image,railway,railway,,trixie))
-$(eval $(call linux_image,rust-trixie,rust,1,trixie))
+DOTNET_NOBLE_REVISION ?= 1
+$(eval $(call linux_image,dotnet-noble,dotnet,10,noble,DOTNET_NOBLE_REVISION,SDK_DISTRO=noble NODE_DISTRO=bookworm))
+
+DOTNET_ALPINE_REVISION ?= 1
+$(eval $(call linux_image,dotnet-alpine,dotnet,10,alpine,DOTNET_ALPINE_REVISION,SDK_DISTRO=alpine3.24 NODE_DISTRO=alpine3.24))
+
+GO_TRIXIE_REVISION ?= 1
+$(eval $(call linux_image,go-trixie,go,1,trixie,GO_TRIXIE_REVISION))
+
+NODE24_TRIXIE_REVISION ?= 1
+$(eval $(call linux_image,node24-trixie,node,24,trixie,NODE24_TRIXIE_REVISION,NODE_MAJOR=24 NODE_DISTRO=trixie))
+
+NODE24_ALPINE_REVISION ?= 1
+$(eval $(call linux_image,node24-alpine,node,24,alpine,NODE24_ALPINE_REVISION,NODE_MAJOR=24 NODE_DISTRO=alpine3.24))
+
+NODE26_TRIXIE_REVISION ?= 1
+$(eval $(call linux_image,node26-trixie,node,26,trixie,NODE26_TRIXIE_REVISION,NODE_MAJOR=26 NODE_DISTRO=trixie))
+
+NODE26_ALPINE_REVISION ?= 1
+$(eval $(call linux_image,node26-alpine,node,26,alpine,NODE26_ALPINE_REVISION,NODE_MAJOR=26 NODE_DISTRO=alpine3.24))
+
+ODIN_TRIXIE_REVISION ?= 1
+$(eval $(call linux_image,odin-trixie,odin,$(ODIN_VERSION),trixie,ODIN_TRIXIE_REVISION,$(odin_BUILD_ARGS)))
+
+RAILWAY_REVISION ?= 1
+$(eval $(call linux_image,railway,railway,,trixie,RAILWAY_REVISION))
+
+RUST_TRIXIE_REVISION ?= 1
+$(eval $(call linux_image,rust-trixie,rust,1,trixie,RUST_TRIXIE_REVISION))
 
 FREEBSD_IMAGES = base dotnet go node24 node26 odin openjdk postgres rust security
 IMAGES = $(FREEBSD_IMAGES) $(LINUX_IMAGES)
 WORKFLOW_FILE ?= .forgejo/workflows/publish.yml
-image_targets = $(foreach action,build push publish,$(addprefix $(action)-,$(IMAGES)))
+image_targets = $(foreach action,build push publish,$(addprefix $(action)-,$(IMAGES))) \
+	$(addprefix index-,$(LINUX_IMAGES))
 image_action = $(firstword $(subst -, ,$*))
 image_name = $(patsubst $(image_action)-%,%,$*)
 
 export CONTAINER_TOOL REGISTRY_TOOL REGISTRY OWNER
 image_repo = $(if $($(1)_REPO),$($(1)_REPO),$(1))
+image_os = $(if $($(1)_OS),$($(1)_OS),freebsd)
 image_git_tag = $(call image_repo,$(1))/$($(1)_TAG)
 run_image = IMAGE_NAME='$(1)' IMAGE_REPO='$(call image_repo,$(1))' IMAGE_TAG='$($(1)_TAG)' \
 	IMAGE_CONTEXT='$(if $($(1)_CONTEXT),$($(1)_CONTEXT),freebsd/$(1))' \
 	IMAGE_DOCKERFILE='$($(1)_DOCKERFILE)' \
 	IMAGE_BUILD_ARGS='$($(1)_BUILD_ARGS)' IMAGE_ALIASES='$($(1)_ALIASES)' \
-	IMAGE_OS='$(if $($(1)_OS),$($(1)_OS),freebsd)' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
-	sh freebsd/images.sh $(2)
+	IMAGE_OS='$(call image_os,$(1))' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
+	sh $(call image_os,$(1))/images.sh $(2)
 
-.PHONY: all help login check-tools list-images build build-base-arm64 publish publish-existing ci-validate check-workflow \
+.PHONY: all help login check-tools list-images list-linux-images build build-base-arm64 publish publish-existing ci-validate check-workflow \
 	$(image_targets) $(addprefix tag-,$(IMAGES)) $(addprefix ci-target-,$(IMAGES))
 all: build
 help:
-	@echo "Use gmake on FreeBSD (GNU make required)."
+	@echo "GNU make is required (gmake on FreeBSD)."
 	@echo "build: build base, then the other FreeBSD images against that local base"
 	@echo "build-NAME: build one image (FreeBSD: amd64 and arm64; Linux: host architecture)"
 	@echo "build-base-arm64: build and test the base image for freebsd/arm64 locally"
@@ -101,6 +122,8 @@ help:
 	@echo "publish-existing: publish missing FreeBSD releases from complete local indexes"
 	@echo "push-NAME: build and publish one image; fail if its release already exists"
 	@echo "publish-NAME: build and publish one image if its release is missing"
+	@echo "  (Linux: push the host architecture as RELEASE-ARCH, reusing an already pushed one)"
+	@echo "index-NAME: combine a Linux image's pushed amd64 and arm64 images into its release"
 	@echo "check-tools: verify Podman and Skopeo access"
 	@echo "login: authenticate using REGISTRY_USER and REGISTRY_TOKEN"
 	@echo "list-images: list the image names ($(IMAGES))"
@@ -109,6 +132,8 @@ help:
 	@echo "ci-validate / check-workflow: validate the CI selection and workflow image lists"
 list-images:
 	@printf '%s\n' '$(IMAGES)'
+list-linux-images:
+	@printf '%s\n' '$(LINUX_IMAGES)'
 $(addprefix tag-,$(IMAGES)): tag-%:
 	@printf '%s\n' '$($*_TAG)'
 login:
@@ -133,7 +158,7 @@ $(addprefix ci-target-,$(IMAGES)): ci-target-%:
 		refs/tags/*) ;; \
 		*) case "$${PUBLISH_IMAGE-}" in \
 			'$*') printf '%s\n' 'push-$*' ;; \
-			all) $(if $(filter $*,$(FREEBSD_IMAGES)),printf '%s\n' 'publish-$*',:) ;; \
+			all) printf '%s\n' 'publish-$*' ;; \
 		esac ;; \
 	esac
 
@@ -153,12 +178,16 @@ ci-validate: check-workflow
 	esac
 
 check-workflow:
-	@awk -v matrix='$(filter-out base,$(IMAGES))' -v options='all $(IMAGES)' '\
-		function check(label, count, values, expected,    items, wanted, n, m, i, j, found, valid) { \
-			if (count != 1) { \
-				printf "%s: %s list count mismatch\n- expected: 1\n+ actual:   %d\n", FILENAME, label, count; \
-				return 1; \
-			} \
+	@awk -v freebsd='$(filter-out base,$(FREEBSD_IMAGES))' -v linux='$(LINUX_IMAGES)' -v options='all $(IMAGES)' '\
+		function count(label, actual, expected) { \
+			if (actual == expected) return 0; \
+			printf "%s: %s list count mismatch\n- expected: %d\n+ actual:   %d\n", FILENAME, label, expected, actual; \
+			return 1; \
+		} \
+		function list(    values) { \
+			values = $$0; sub(/^[^[]*\[/, "", values); sub(/\][[:space:]]*$$/, "", values); return values; \
+		} \
+		function check(label, values, expected,    items, wanted, n, m, i, j, found, valid) { \
 			n = split(values, items, /[[:space:]]*,[[:space:]]*/); \
 			m = split(expected, wanted, " "); \
 			valid = (n == m); \
@@ -168,17 +197,21 @@ check-workflow:
 				if (found != 1) valid = 0; \
 			} \
 			if (valid) return 0; \
-			printf "%s: %s list mismatch\n- expected: %s\n+ actual:   %s\n", FILENAME, label, expected, values; \
+			printf "%s:%d: %s list mismatch\n- expected: %s\n+ actual:   %s\n", FILENAME, FNR, label, expected, values; \
 			return 1; \
 		} \
-		/^[[:space:]]*image: \[[^]]*\][[:space:]]*$$/ { \
-			matrix_count++; sub(/^[^[]*\[/, ""); sub(/\][[:space:]]*$$/, ""); matrix_values = $$0; \
+		/^[[:space:]]*freebsd_image: \[[^]]*\][[:space:]]*$$/ { \
+			freebsd_count++; failed += check("freebsd_image", list(), freebsd); \
+		} \
+		/^[[:space:]]*linux_image: \[[^]]*\][[:space:]]*$$/ { \
+			linux_count++; failed += check("linux_image", list(), linux); \
 		} \
 		/^[[:space:]]*options: \[[^]]*\][[:space:]]*$$/ { \
-			options_count++; sub(/^[^[]*\[/, ""); sub(/\][[:space:]]*$$/, ""); options_values = $$0; \
+			options_count++; failed += check("options", list(), options); \
 		} \
 		END { \
-			failed = check("image", matrix_count, matrix_values, matrix); \
-			failed += check("options", options_count, options_values, options); \
+			failed += count("freebsd_image", freebsd_count, 1); \
+			failed += count("linux_image", linux_count, 2); \
+			failed += count("options", options_count, 1); \
 			if (failed) exit 1; \
 		}' '$(WORKFLOW_FILE)' >&2

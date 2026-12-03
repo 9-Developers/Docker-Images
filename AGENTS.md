@@ -2,13 +2,24 @@
 
 ## Build and verification
 
-- Linux images build via Linuxulator on the host architecture,
-  independently of the FreeBSD aggregate. `linux_image` declarations use the repo
-  root context for shared smoke sources, `linux/<repo>/Dockerfile`, and a per-variant
-  `<name>_REVISION` (e.g. `rust-trixie_REVISION`). Node 24 keeps project and
-  action runtimes separate; validate both distros with `linux-node-smoke.yml`.
+- Linux images build natively with rootless Podman on Debian hosts, never on the
+  FreeBSD runner. `linux/images.sh` builds the host architecture and pushes it as
+  `<release>-<arch>`; `make index-NAME` combines both pushed architectures into the
+  release index, verifies both platforms, then copies aliases. If the release already
+  exists, `index-NAME` re-verifies it and re-copies aliases, so a failed alias update
+  can be retried at the same revision.
+- `linux_image` declarations use the repo root context for shared smoke sources,
+  `linux/<repo>/Dockerfile`, and an explicit uppercase revision variable declared
+  just above it (e.g. `RUST_TRIXIE_REVISION`). One revision covers both architectures.
+- `push-NAME`/`publish-NAME` reuse an already pushed `<release>-<arch>` tag so a
+  partial run can be retried. If the image changed after an architecture was pushed,
+  bump the revision instead of retrying.
+- Linux Dockerfiles can be checked locally with Podman or Docker on macOS (native
+  arm64). Set `LINUX_ARCH` to override the architecture `linux/images.sh` targets.
+- Node 24 keeps project and action runtimes separate; validate both distros on each
+  architecture with `linux-node-smoke.yml`.
 
-- These are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
+- The FreeBSD images are native FreeBSD OCI images: builds require a FreeBSD host with rootful Podman, not a Linux container VM on macOS. Use GNU make (`gmake`) from the repository root.
 - Run `gmake check-tools`, then `gmake build-NAME` for a focused build (e.g. `gmake build-go`). FreeBSD builds disable caching and build amd64 and arm64 concurrently, with `[amd64]` and `[arm64]` log prefixes. The local index is created only after both succeed.
 - A dependent build copies both members of the configured immutable base release from the registry to its own `localhost/base-for-<image>:<arch>` tags. `gmake build` builds base first and uses `BASE_SOURCE=local` for the remaining FreeBSD images.
 - After base, the aggregate `build` and `publish` targets process one image at a time by default. With `-j N`, up to N images build at once, each for two architectures: `-j 4` allows up to eight concurrent architecture builds.
@@ -25,8 +36,8 @@
 
 ## Shared implementation
 
-- `Makefile` defines each image's repository, tag, build context, optional Dockerfile path, build arguments, aliases, and OS. Make passes these settings to `freebsd/images.sh`, which handles building, labeling, and publishing.
-- Declare Linux images with `linux_image` and list FreeBSD images in `FREEBSD_IMAGES`. `IMAGES` combines both sets. Add each image to both lists in the publish workflow.
+- `Makefile` defines each image's repository, tag, build context, optional Dockerfile path, build arguments, aliases, and OS. Make passes these settings to `freebsd/images.sh` or `linux/images.sh` by OS, which handle building, labeling, and publishing. `login` and `check-tools` always use `freebsd/images.sh`, which is portable.
+- Declare Linux images with `linux_image` and list FreeBSD images in `FREEBSD_IMAGES`. `IMAGES` combines both sets. Add each image to the dispatch `options` and to its OS's matrix lists in the publish workflow (`freebsd_image`, or both `linux_image` lists).
 - Update the .NET SDK version and both architecture hashes together in `freebsd/dotnet/10/install-sdk.sh`.
 
 ## Publishing and CI
@@ -34,10 +45,10 @@
 - `gmake push-NAME` checks the registry before building and publishing; it fails if the release tag exists. `gmake publish-NAME` does the same but skips an existing release. Login requires `REGISTRY_USER` and `REGISTRY_TOKEN`.
 - `gmake publish` publishes base first if missing. If that fails, dependent images are not attempted. If base was already published or publishes successfully, a dependent image failure does not stop the others, but the run fails overall. `gmake publish-existing` publishes missing releases from local storage.
 - FreeBSD releases are OCI indexes. Check that both platform images resolve locally before pushing; verify both platforms in the registry before copying the full release index to aliases. Release tags are immutable. If a push fails partway, check aliases for already-pushed tags; bulk retries skip those images. Bump the affected image's revision if it needs republishing.
-- `.forgejo/workflows/publish.yml` (**Publish CI images**) runs on a FreeBSD host. It accepts an `image` choice on dispatch or verifies a pushed `<repo>/<release tag>` against the Makefile and requires the tagged commit to be on `main`. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
-- The `base` job precedes the per-image matrix jobs (`fail-fast: false`). Each publishing job uses its own registry auth file. Jobs within a run can execute in parallel when runner capacity exceeds 1.
-- The workflow-level group `freebsd-image-publish` (`cancel-in-progress: false`) queues simultaneous runs, including runs triggered by multiple release tags. Do not publish concurrently outside the workflow: local `gmake publish` or `gmake push-NAME` on the runner shares Podman storage and local release tags with an active workflow run.
-- Keep the workflow's matrix list at `IMAGES` minus `base`, and dispatch `options` at `all` plus `IMAGES`. `gmake check-workflow`, run by `gmake ci-validate` at the start of every workflow run, fails on drift.
+- `.forgejo/workflows/publish.yml` (**Publish CI images**) accepts an `image` choice on dispatch (`all` selects every image) or verifies a pushed `<repo>/<release tag>` against the Makefile. Its `validate` job (on `image/freebsd`) requires the tagged commit to be on `main`; every other job depends on it. Keep shell-based steps: JavaScript actions can assume unsupported platform-specific Node binaries.
+- FreeBSD jobs run on `image/freebsd` with `gmake`: `base` precedes the `freebsd` matrix. Linux jobs run with `make` and do not depend on `base`; they are skipped entirely when `validate` finds no Linux image selected, so FreeBSD-only releases never wait on the Debian runners: the `linux` matrix (image × arch) runs on `image/debian/amd64` and `image/debian/arm64`, then `linux-index` runs on `image/debian/amd64` for every image even if another image failed. All matrices use `fail-fast: false`, and each publishing job uses its own registry auth file.
+- The workflow-level group `image-publish` (`cancel-in-progress: false`) queues simultaneous runs, including runs triggered by multiple release tags. Do not publish concurrently outside the workflow: local `gmake publish` or `gmake push-NAME` on a runner shares Podman storage and release tags with an active workflow run.
+- Keep the `freebsd_image` matrix at `FREEBSD_IMAGES` minus `base`, both `linux_image` matrices at `LINUX_IMAGES`, and dispatch `options` at `all` plus `IMAGES`. `gmake check-workflow`, run by `gmake ci-validate` at the start of every workflow run, fails on drift.
 
 ## Release tags
 
@@ -57,6 +68,9 @@ are listed at https://git.9dev.tech/9-Developers/Docker-Images/packages.
 | postgres | `18-freebsd<version>-r<revision>` | `18-freebsd<version>` |
 | railway | `trixie-r<revision>` | `trixie` |
 | Linux toolchains | `<toolchain-version>-<distro>-r<revision>` | `<toolchain-version>-<distro>` |
+
+Linux releases also leave per-architecture staging tags, `<release tag>-amd64` and
+`<release tag>-arm64`, in the registry. Consumers should use the release tag or alias.
 
 - For each image and base release, increment the image's revision in `Makefile` for every published rebuild. Pin consuming CI jobs to full release tags or digests.
 - Node 24 and 26 use `NODE24_REVISION` and `NODE26_REVISION`. Both publish to the `node` repository and use `node/<release tag>` for Git tags.
@@ -118,14 +132,15 @@ release of the images with missing tags.
 
    ```yaml
    labels:
-     freebsd-image-publish:
+     image/freebsd:
        backend: host
    ```
 
 2. Raise the runner's job capacity from 1 to `capacity: 4` on the current 12-core host. Each FreeBSD image job builds two architectures at once, with arm64 under QEMU. Watch memory and disk on a full run before raising capacity further.
 3. Give the runner account access to Git, GNU make, standard shell utilities, and the privileged container wrappers below. Builds execute directly on that FreeBSD host.
-4. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
-5. Commit release settings to `main` and run **Publish CI images** manually from `main`. Select `all` for the FreeBSD set (base publishes first if missing), or select a single FreeBSD or Linux image by name. A single dependent FreeBSD image requires its configured base release to already be published. To trigger publication with a Git tag, tag a commit on `main`:
+4. Register the Debian runners at the same repository scope with host-backed labels `image/debian/amd64` (the Bhyve VM on the FreeBSD host) and `image/debian/arm64`. See “Debian Linux runners” below.
+5. Set repository secrets `REGISTRY_USER` and `REGISTRY_TOKEN` for an account with package write access to `9-Developers`.
+6. Commit release settings to `main` and run **Publish CI images** manually from `main`. Select `all` for every image (base publishes first if missing), or select a single FreeBSD or Linux image by name. A single dependent FreeBSD image requires its configured base release to already be published. A Linux release waits for both Debian runners. To trigger publication with a Git tag, tag a commit on `main`:
 
    ```sh
    release=node/$(gmake -s tag-node24)
@@ -135,6 +150,32 @@ release of the images with missing tags.
 
 The workflow checks tool access and removes each job's temporary registry
 authentication file at the end of the job.
+
+## Debian Linux runners
+
+Linux jobs run directly on each Debian VM as the runner account, using rootless
+Podman without wrappers. Keep these runners scoped to this repository: host jobs
+can read each other's files. Each VM needs Git, GNU make, Podman, and Skopeo:
+
+```sh
+apt-get install -y git make podman skopeo
+loginctl enable-linger RUNNER_USER
+```
+
+Give the runner account `/etc/subuid` and `/etc/subgid` ranges, and make sure the
+runner service has `XDG_RUNTIME_DIR` set (for example `/run/user/<uid>`). Check
+as the runner service, not an interactive shell:
+
+```sh
+podman info --format '{{.Host.Arch}}'   # amd64 or arm64, matching the label
+make check-tools
+```
+
+Pushed per-architecture images are removed from local storage, but upstream base
+images and build layers accumulate; run `podman system prune` periodically. The
+amd64 VM shares CPU, memory, and disk with the FreeBSD runner, so start it at
+capacity 1 and watch a full `all` run before raising it. If the arm64 runner is
+offline, arm64 jobs and every Linux index job wait in the queue.
 
 ## Rootful Podman through doas
 

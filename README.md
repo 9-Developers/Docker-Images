@@ -60,11 +60,17 @@ Projects linking additional C libraries need musl builds of those libraries.
 To exercise the shipped Go binary, for example, run this on the container host:
 `podman run --rm -v "$PWD/app:/app:ro" alpine:3.24 /app --version`.
 
-Build Linux images individually on the FreeBSD runner with Linuxulator, e.g.
-`gmake build-go-trixie`. They use the runner's native architecture. Select the
-same image name in **Publish CI images**; `all` selects only FreeBSD images.
-After publishing the two Node 24 variants, **Test Node 24 images with Forgejo
-checkout** exercises checkout and the project runtime on a Linux container runner.
+Each Linux release provides `linux/amd64` and `linux/arm64`; Podman and Docker
+select the matching platform automatically.
+
+To build a Linux image locally, run `make build-go-trixie` (any image name from
+`make list-images`) on a Linux host or a Podman machine. It builds for the
+host's architecture as `<release>-<arch>`. Each Linux image has its own
+revision in `Makefile`, such as `RUST_TRIXIE_REVISION` or `RAILWAY_REVISION`.
+To publish, bump that revision on `main` and select the image (or `all`) in
+**Publish CI images**. After publishing the two Node 24 variants, run
+**Test Node 24 images with Forgejo checkout** once for each architecture's
+Linux container runner to check checkout and the project runtime.
 
 ## Using the images
 
@@ -147,8 +153,9 @@ under one Rust release tag and moving alias. To adopt a changed base or shared
 toolchain in other images, bump each affected image's revision too.
 
 For a coordinated release, run **Publish CI images** from `main` and select
-`all` (or run `gmake -j 4 publish` on the runner). This checks the registry and builds
-and publishes only missing FreeBSD tags, building base first if its tag is missing.
+`all`. This checks the registry and builds and publishes only missing FreeBSD
+and Linux tags, building base first if its tag is missing. On the FreeBSD
+runner, `gmake -j 4 publish` does the same for the FreeBSD images only.
 To publish images already built by `gmake -j 4 build` on the runner, use
 `gmake publish-existing`; it requires both architectures in each local release index.
 
@@ -173,8 +180,7 @@ The `railway` command is preinstalled. For CI deployments, supply a Railway
 project token through the job's `RAILWAY_TOKEN` secret at runtime.
 Use `crane` to inspect or copy registry images without a local container daemon.
 
-Run `gmake build-railway` on the FreeBSD runner with Linuxulator enabled.
-For a new release, increment `railway_REVISION`, check the tag with `gmake tag-railway`,
+For a new release, increment `RAILWAY_REVISION`, check the tag with `make tag-railway`,
 and select `railway` in **Publish CI images**.
 
 ### PostgreSQL in Forgejo Actions
