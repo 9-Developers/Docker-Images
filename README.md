@@ -99,41 +99,19 @@ For multi-platform applications, build and test each artifact on a runner
 matching its target OS and architecture. For example, run the Go command
 above on FreeBSD/amd64 for an amd64 artifact and on FreeBSD/arm64 for arm64.
 
-### Testing the ARM64 base image
-
-`gmake build-base-arm64` builds `localhost/base:freebsd15.1-arm64-test` in the
-runner's rootful Podman storage. This is a local test of the FreeBSD base only;
-it does not publish a release.
-
-On the FreeBSD/amd64 publishing runner, install `emulators/qemu-user-static` and register
-`qemu-aarch64-static` as a FreeBSD ARM64 interpreter. Follow the AARCH64
-example in [binmiscctl(8)](<https://man.freebsd.org/binmiscctl(8)>) with
-`--pre-open`. To let the emulated shell launch other programs, each ARM64 build
-mounts `/usr/local/bin/qemu-aarch64-static` read-only at the same path inside
-the jail. If your registered interpreter uses a different path, set
-`QEMU_AARCH64_STATIC` to that absolute path in the environment for local builds
-or as a repository Actions variable for the publish workflow.
-
-From the repository root, using the runner's wrappers:
-
-```sh
-export CONTAINER_TOOL=/usr/local/bin/ci-podman
-export REGISTRY_TOOL=/usr/local/bin/ci-skopeo
-gmake check-tools
-gmake build-base-arm64
-```
-
-The target runs `/bin/ls` from the upstream ARM64 shell before building. On success it
-prints the finished image's `freebsd/arm64` platform and `pkg` ABI (for
-FreeBSD 15, `FreeBSD:15:aarch64`).
-
 ### Publishing a FreeBSD image
 
+FreeBSD images build natively: the FreeBSD/amd64 runner builds amd64 and the
+FreeBSD/arm64 runner builds arm64, with no emulation. Each pushes
+`<release tag>-amd64` or `<release tag>-arm64`, and an index step then combines
+both into the release tag and updates its aliases. Consumers should use the
+release tag or alias, not the per-architecture tags.
+
 To publish only the base, run **Publish CI images** from `main` and select `base`.
-This publishes only `base`, building both architectures from the
-upstream FreeBSD toolchain. The workflow checks that the registry serves both
-platforms at the release tag before updating its `freebsd<version>` alias.
-A single dependent image requires its configured base release to already be published.
+Both architectures build from the same upstream FreeBSD toolchain digest. The
+workflow checks that the registry serves both platforms at the release tag
+before updating its `freebsd<version>` alias. A single dependent image requires
+its configured base release to already be published.
 
 Each image has its own revision in `Makefile`. For a Rust-only change, bump
 `RUST_REVISION`, commit it with the change on `main`, and select `rust` in
@@ -145,19 +123,29 @@ git tag "$tag"
 git push origin "$tag"
 ```
 
-On the configured FreeBSD runner, `gmake push-rust` fails before building if the
-Rust release tag already exists. Otherwise, it pulls both variants of the immutable
-base selected by `BASE_REVISION`, runs the Rust build and smoke checks against
-each matching base, and publishes them
-under one Rust release tag and moving alias. To adopt a changed base or shared
-toolchain in other images, bump each affected image's revision too.
+On a FreeBSD runner, `gmake push-rust` fails before building if the Rust release
+tag already exists. Otherwise, it pulls the host architecture's variant of the
+immutable base selected by `BASE_REVISION`, runs the Rust build and smoke checks,
+and pushes `<release tag>-<arch>`. If that architecture was already pushed, it is
+reused. After both runners have pushed, `gmake index-rust` publishes the release
+tag and moving alias; if the release already exists, it re-verifies it and
+copies the aliases again. To adopt a changed base or shared toolchain in other
+images, bump each affected image's revision too.
 
 For a coordinated release, run **Publish CI images** from `main` and select
 `all`. This checks the registry and builds and publishes only missing FreeBSD
-and Linux tags, building base first if its tag is missing. On the FreeBSD
-runner, `gmake -j 4 publish` does the same for the FreeBSD images only.
-To publish images already built by `gmake -j 4 build` on the runner, use
-`gmake publish-existing`; it requires both architectures in each local release index.
+and Linux tags, building base first if its tag is missing.
+
+To publish the FreeBSD images by hand, first pin the upstream FreeBSD toolchain
+so both runners build base from the same image: run `gmake -s upstream-digest`
+once and export its output as `FREEBSD_UPSTREAM_DIGEST` on both runners. Then
+run `gmake -j 4 publish` on each runner.
+It publishes the host's base architecture, indexes base, then publishes the
+host's architecture of every other image. Indexing base fails until both
+architectures are pushed, so rerun `gmake -j 4 publish` on the runner that
+finished first. Then run `gmake index` on either runner to publish the remaining
+releases. To push images already built by `gmake -j 4 build` instead, run
+`gmake publish-existing` on each runner, then `gmake index` on either runner.
 
 ### Railway deployments on Debian Trixie
 

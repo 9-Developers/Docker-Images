@@ -6,6 +6,8 @@ registry_tool=${REGISTRY_TOOL:-skopeo}
 registry=${REGISTRY:-git.9dev.tech}
 owner=${OWNER:-9-developers}
 source_url=https://git.9dev.tech/9-Developers/Docker-Images
+upstream_repo=ghcr.io/freebsd/freebsd-toolchain
+upstream_label=tech.9dev.freebsd.upstream-index
 architectures='amd64 arm64'
 platform_format='{{.Os}}/{{.Architecture}}'
 
@@ -40,29 +42,59 @@ published() (
 	error=$(mktemp) || exit 2
 	trap 'rm -f "$error"' EXIT
 	trap 'exit 2' HUP INT TERM
-	if "$registry_tool" inspect --raw "docker://$ref" >/dev/null 2>"$error"; then
+	if "$registry_tool" inspect --raw "docker://$1" >/dev/null 2>"$error"; then
 		return 0
 	fi
 	if grep -Eiq '(^|: )[[:space:]]*(manifest unknown|name unknown)(:|"|[[:space:]]*$)' "$error"; then
 		return 1
 	fi
-	echo "Could not check published release: $ref" >&2
+	echo "Could not check published release: $1" >&2
 	cat "$error" >&2
 	return 2
 )
 
+# Succeed if the reference exists, fail if it is missing, and exit on registry errors.
+exists() {
+	if published "$1"; then
+		return 0
+	else
+		status=$?
+		[ "$status" -eq 1 ] || exit "$status"
+		return 1
+	fi
+}
+
 require_unpublished() {
-	if published; then
+	if exists "$ref"; then
 		if [ "$1" = skip ]; then
 			echo "Release already exists: $ref"
 			exit 0
 		fi
 		echo "Release already exists: $ref (increment the $name revision)" >&2
 		exit 1
-	else
-		status=$?
-		[ "$status" -eq 1 ] || exit "$status"
 	fi
+}
+
+# Builds run natively: there is no emulation for a foreign architecture.
+host_arch() {
+	host=$("$tool" info --format '{{.Host.Arch}}')
+	arch=${FREEBSD_ARCH:-$host}
+	case "$arch" in
+	amd64 | arm64) ;;
+	*)
+		echo "Unsupported FreeBSD architecture: $arch (expected amd64 or arm64)" >&2
+		exit 1
+		;;
+	esac
+	if [ "$arch" != "$host" ]; then
+		echo "Cannot build freebsd/$arch on a freebsd/$host host (use a native freebsd/$arch runner)" >&2
+		exit 1
+	fi
+	arch_ref=$ref-$arch
+}
+
+upstream_digest() {
+	"$registry_tool" inspect --no-tags --format '{{.Digest}}' "docker://$upstream_repo:$freebsd"
 }
 
 check_local_platform() {
@@ -73,10 +105,24 @@ check_local_platform() {
 	fi
 }
 
+check_remote_platform() {
+	actual=$("$registry_tool" --override-os freebsd --override-arch "$2" inspect \
+		--no-tags --format "$platform_format" "docker://$1")
+	if [ "$actual" != "freebsd/$2" ]; then
+		echo "Expected remote $1 to provide freebsd/$2, found $actual" >&2
+		exit 1
+	fi
+}
+
+remote_upstream() {
+	"$registry_tool" --override-os freebsd --override-arch "$2" inspect \
+		--no-tags --format "{{index .Labels \"$upstream_label\"}}" "docker://$1"
+}
+
 # Copy just the requested member into its own local tag. Return a FROM reference
 # pinned to the member digest, not the registry's top-level index digest.
 copy_variant() (
-	remote=$1 destination=$2 arch=$3
+	remote=$1 destination=$2
 	digest_file=$output/$arch.digest
 	"$registry_tool" --override-os freebsd --override-arch "$arch" copy --preserve-digests \
 		--digestfile "$digest_file" "docker://$remote" "containers-storage:$destination" >&2 || exit 1
@@ -86,21 +132,7 @@ copy_variant() (
 	printf '%s\n' "$pinned"
 )
 
-# Replace the local release tag only when the entire new index is ready.
-index_variants() (
-	index_ref=$1
-	amd64_id=$(cat "$2")
-	arm64_id=$(cat "$3")
-	staging=$index_ref-index-$$
-	trap '"$tool" manifest rm --ignore "$staging" >/dev/null' EXIT
-	"$tool" manifest create "$staging" \
-		"containers-storage:${amd64_id#sha256:}" "containers-storage:${arm64_id#sha256:}"
-	"$tool" tag "$staging" "$index_ref"
-)
-
 build_image() (
-	build_ref=$1
-	shift
 	dockerfile=$(pwd)/${IMAGE_DOCKERFILE:-$context/Dockerfile}
 	for arg in $build_args; do
 		set -- "$@" --build-arg "$arg"
@@ -111,156 +143,152 @@ build_image() (
 		--label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
 		--label "org.opencontainers.image.version=$tag" \
 		--label "org.opencontainers.image.created=$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-		--tag "$build_ref" "$context"
+		"$context"
 )
 
-build_variant() (
-	arch=$1 variant_ref=$2 iid_file=$3
+# Build this host's architecture as RELEASE-ARCH.
+build_arch() (
+	output=
+	trap 'if [ -n "$output" ]; then rm -rf "$output"; fi' EXIT
+	trap 'exit 1' HUP INT TERM
+	output=$(mktemp -d)
+	# Create files written by rootful tools as this user, so they stay readable.
+	iid_file=$output/iid
+	: >"$output/$arch.digest"
+	: >"$iid_file"
+	"$tool" image rm "$arch_ref" >/dev/null 2>&1 || :
 	set -- --platform "freebsd/$arch" --pull=never
-	if [ "$arch" = arm64 ] && [ "$(uname -m)" = amd64 ]; then
-		# QEMU re-execs itself by path when an emulated program launches a child.
-		qemu=${QEMU_AARCH64_STATIC:-/usr/local/bin/qemu-aarch64-static}
-		set -- "$@" --volume "$qemu:$qemu:ro"
-	fi
 	if [ "$name" = base ]; then
-		base=$(copy_variant "$upstream" "localhost/freebsd-toolchain:$freebsd-$arch" "$arch")
+		# Both architecture jobs must build from the same upstream index; CI resolves it once.
+		upstream=${FREEBSD_UPSTREAM_DIGEST:-$(upstream_digest)}
+		case "$upstream" in
+		sha256:*) ;;
+		*)
+			echo "Invalid upstream FreeBSD toolchain digest: $upstream" >&2
+			exit 1
+			;;
+		esac
+		base=$(copy_variant "$upstream_repo@$upstream" "localhost/freebsd-toolchain:$freebsd-$arch")
 		digest=${base##*@}
 		base_arg=FREEBSD_BASE
-		"$tool" run --rm "$@" "$base" /bin/sh -c '/bin/ls -d /' >/dev/null || {
-			echo "Cannot run /bin/ls from the freebsd/$arch shell. For emulation, check the registered QEMU interpreter and its mount." >&2
-			exit 1
-		}
 	else
-		if [ "$base_source" = registry ]; then
-			base=$(copy_variant "$BASE_REF" "localhost/base-for-$name:$arch" "$arch")
-		else
+		case "$base_source" in
+		registry)
+			: "${BASE_REF:?BASE_REF is required for dependent FreeBSD images}"
+			if ! exists "$BASE_REF"; then
+				echo "Missing base release: $BASE_REF (publish both architectures, then run index-base)" >&2
+				exit 1
+			fi
+			base=$(copy_variant "$BASE_REF" "localhost/base-for-$name:$arch")
+			;;
+		local)
+			: "${BASE_REF:?BASE_REF is required for dependent FreeBSD images}"
 			base=$BASE_REF-$arch
 			check_local_platform "$base" "$arch"
-		fi
+			;;
+		*)
+			echo "Invalid BASE_SOURCE: $base_source (expected registry or local)" >&2
+			exit 1
+			;;
+		esac
 		digest=$("$tool" image inspect --format '{{index .Labels "tech.9dev.freebsd.upstream-digest"}}' "$base")
+		upstream=$("$tool" image inspect --format "{{index .Labels \"$upstream_label\"}}" "$base")
+		: "${upstream:?Base $base has no $upstream_label label}"
 		base_arg=FREEBSD_CI_BASE
 	fi
-	build_image "$variant_ref" "$@" --iidfile "$iid_file" --build-arg "$base_arg=$base" \
-		--label "tech.9dev.freebsd.upstream-digest=$digest"
+	build_image "$@" --iidfile "$iid_file" --build-arg "$base_arg=$base" \
+		--label "tech.9dev.freebsd.upstream-digest=$digest" \
+		--label "$upstream_label=$upstream"
 
 	id=$(cat "$iid_file")
-	: "${id:?Build did not write an image ID for $variant_ref}"
+	: "${id:?Build did not write an image ID for $arch_ref}"
 	check_local_platform "$id" "$arch"
 	case "$arch" in amd64) pkg_arch=amd64 ;; arm64) pkg_arch=aarch64 ;; esac
 	expected_abi=FreeBSD:${freebsd%%.*}:$pkg_arch
 	# Override service entrypoints (notably PostgreSQL) for this check.
 	abi=$("$tool" run --rm "$@" --entrypoint /bin/sh "$id" -c 'pkg config ABI')
 	if [ "$abi" != "$expected_abi" ]; then
-		echo "Expected $variant_ref pkg ABI $expected_abi, found $abi" >&2
+		echo "Expected $arch_ref pkg ABI $expected_abi, found $abi" >&2
 		exit 1
 	fi
-	printf 'Verified %s: platform=freebsd/%s, pkg ABI=%s\n' "$variant_ref" "$arch" "$abi"
+	# Tag only a verified image, so publish-existing never pushes a rejected build.
+	"$tool" tag "$id" "$arch_ref"
+	printf 'Verified %s: platform=freebsd/%s, pkg ABI=%s\n' "$arch_ref" "$arch" "$abi"
 )
 
-prefix_output() {
-	while IFS= read -r line || [ -n "$line" ]; do
-		printf '[%s] %s\n' "$1" "$line"
-	done
+push_local() {
+	check_local_platform "$arch_ref" "$arch"
+	"$tool" push --format oci "$arch_ref" "docker://$arch_ref"
+	check_remote_platform "$arch_ref" "$arch"
+	"$tool" image rm "$arch_ref" >/dev/null || :
 }
 
-stop_builds() {
-	trap '' HUP INT TERM
-	# Rootful children started through doas may not be signalable.
-	descendants=$(ps -ax -o pid= -o ppid= | awk -v root="$$" '
-		{ parent[$1] = $2 }
-		END {
-			for (pid in parent)
-				for (ancestor = parent[pid]; ancestor in parent && ancestor > 0; ancestor = parent[ancestor])
-					if (ancestor == root) { print pid; break }
-		}
-	') || descendants=
-	for pid in ${descendants:-$pids}; do
-		kill -TERM "$pid" 2>/dev/null || :
-	done
-	wait || :
-	exit 1
-}
-
-build_release() {
-	if [ "$name" = base ]; then
-		# Resolve the rolling upstream tag once, even if the two builds take hours.
-		repo=ghcr.io/freebsd/freebsd-toolchain
-		index_digest=$("$registry_tool" inspect --no-tags --format '{{.Digest}}' "docker://$repo:$freebsd")
-		upstream=$repo@$index_digest
-	elif [ "$base_source" = registry ] || [ "$base_source" = local ]; then
-		: "${BASE_REF:?BASE_REF is required for dependent FreeBSD images}"
-	else
-		echo "Invalid BASE_SOURCE: $base_source (expected registry or local)" >&2
-		exit 1
-	fi
-	output=
-	pids=
-	interrupted=0
-	trap 'if [ -n "$output" ]; then rm -rf "$output"; fi' EXIT
-	# Defer interruption until mktemp has returned the directory to clean up.
-	trap 'interrupted=1' HUP INT TERM
-	output=$(
-		trap '' HUP INT TERM
-		mktemp -d
-	)
-	trap stop_builds HUP INT TERM
-	[ "$interrupted" -eq 0 ] || stop_builds
-	if [ "${1-}" = arm64 ]; then
-		iid_file=$(mktemp "$output/arm64.iid.XXXXXX")
-		: >"$output/arm64.digest"
-		build_variant arm64 "localhost/base:freebsd${freebsd}-arm64-test" "$iid_file" &
-		pids=$!
-		wait "$pids"
+# Publish this host's architecture under RELEASE-ARCH for index-NAME to combine.
+push_arch() {
+	require_unpublished "$1"
+	if exists "$arch_ref"; then
+		check_remote_platform "$arch_ref" "$arch"
+		echo "Architecture image already published: $arch_ref (reusing it)"
 		return
 	fi
-
-	for arch in $architectures; do
-		mkfifo "$output/$arch"
-		: >"$output/$arch.digest"
-	done
-	amd64_iid=$(mktemp "$output/amd64.iid.XXXXXX")
-	arm64_iid=$(mktemp "$output/arm64.iid.XXXXXX")
-
-	# Keep build exit statuses independent of the live output readers.
-	set -- "$amd64_iid" "$arm64_iid"
-	for arch in $architectures; do
-		prefix_output "$arch" <"$output/$arch" &
-		pids="$pids $!"
-		build_variant "$arch" "$ref-$arch" "$1" >"$output/$arch" 2>&1 &
-		pids="$pids $!"
-		shift
-	done
-	failed=0
-	for pid in $pids; do
-		wait "$pid" || failed=1
-	done
-	[ "$failed" -eq 0 ] || exit 1
-	index_variants "$ref" "$amd64_iid" "$arm64_iid"
+	build_arch
+	require_unpublished refuse
+	push_local
 }
 
-push_release() {
-	"$tool" manifest exists "$ref" || {
-		echo "Missing local release index: $ref" >&2
+# Publish a locally built RELEASE-ARCH, for example from gmake build.
+push_existing() {
+	require_unpublished skip
+	if exists "$arch_ref"; then
+		check_remote_platform "$arch_ref" "$arch"
+		echo "Architecture image already published: $arch_ref"
+		return
+	fi
+	if ! "$tool" image exists "$arch_ref"; then
+		echo "Missing local image: $arch_ref (build it first)" >&2
 		exit 1
-	}
+	fi
+	push_local
+}
+
+# An existing release is verified and its aliases copied again, so a failed alias update can be retried.
+index_release() (
+	if exists "$ref"; then
+		echo "Release already exists: $ref (verifying it and updating aliases)"
+	else
+		expected=
+		for arch in $architectures; do
+			if ! exists "$ref-$arch"; then
+				echo "Missing architecture image: $ref-$arch (publish it from a freebsd/$arch host first)" >&2
+				exit 1
+			fi
+			check_remote_platform "$ref-$arch" "$arch"
+			upstream=$(remote_upstream "$ref-$arch" "$arch")
+			if [ -z "$upstream" ] || [ "$upstream" = '<no value>' ]; then
+				echo "Architecture image $ref-$arch has no $upstream_label label" >&2
+				exit 1
+			fi
+			if [ -n "$expected" ] && [ "$upstream" != "$expected" ]; then
+				echo "Architecture images of $ref use different upstream FreeBSD toolchains ($expected, $upstream); increment the $name revision" >&2
+				exit 1
+			fi
+			expected=$upstream
+		done
+		staging=localhost/freebsd-index-$name-$$
+		trap '"$tool" manifest rm "$staging" >/dev/null 2>&1 || :' EXIT
+		"$tool" manifest create "$staging" >/dev/null
+		for arch in $architectures; do
+			"$tool" manifest add "$staging" "docker://$ref-$arch" >/dev/null
+		done
+		"$tool" manifest push --all --format oci "$staging" "docker://$ref"
+	fi
 	for arch in $architectures; do
-		# Resolve the index entry to a local image ID without contacting the registry.
-		id=$("$tool" pull --policy=never --platform "freebsd/$arch" "$ref")
-		check_local_platform "$id" "$arch"
-	done
-	"$tool" manifest push --all --format oci "$ref" "docker://$ref"
-	for arch in $architectures; do
-		actual=$("$registry_tool" --override-os freebsd --override-arch "$arch" inspect \
-			--no-tags --format "$platform_format" "docker://$ref")
-		if [ "$actual" != "freebsd/$arch" ]; then
-			echo "Expected remote $ref to provide freebsd/$arch, found $actual" >&2
-			exit 1
-		fi
+		check_remote_platform "$ref" "$arch"
 	done
 	for alias in "${tag%-r*}" $aliases; do
 		"$registry_tool" copy --all --preserve-digests "docker://$ref" "docker://${ref%:*}:$alias"
 	done
-}
+)
 
 command=${1:?An images.sh command is required}
 case "$command" in
@@ -291,32 +319,30 @@ case "$command" in
 tag)
 	printf '%s\n' "$tag"
 	;;
-build)
-	build_release
+upstream-digest)
+	upstream_digest
 	;;
-build-base-arm64)
-	build_release arm64
+build)
+	host_arch
+	build_arch
 	;;
 published)
-	published
+	published "$ref"
 	;;
-publish)
-	require_unpublished refuse
-	push_release
+push)
+	host_arch
+	push_arch refuse
 	;;
-push | publish-if-missing)
-	if [ "$command" = push ]; then
-		require_unpublished refuse
-	else
-		require_unpublished skip
-	fi
-	build_release
-	require_unpublished refuse
-	push_release
+publish-if-missing)
+	host_arch
+	push_arch skip
 	;;
 publish-existing)
-	require_unpublished skip
-	push_release
+	host_arch
+	push_existing
+	;;
+index)
+	index_release
 	;;
 *)
 	echo "Unknown command: $command" >&2

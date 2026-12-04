@@ -8,7 +8,6 @@ RUN pkg update \
     && pkg install -y rustup-init \
     && pkg clean -ay
 
-# Select the image architecture even when the build runs under QEMU.
 RUN triple=$(cc -dumpmachine) \
     && rustup-init -y --default-host "${triple%%-*}-unknown-freebsd" \
     && rustc --version | grep '^rustc 1\.'

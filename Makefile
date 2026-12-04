@@ -7,7 +7,7 @@ FREEBSD_TAG = freebsd$(FREEBSD_VERSION)
 BASE_SOURCE ?= registry
 BASE_REF = $(REGISTRY)/$(OWNER)/$(call image_repo,base):$(base_TAG)
 
-BASE_REVISION ?= 1
+BASE_REVISION ?= 2
 base_TAG = $(FREEBSD_TAG)-r$(BASE_REVISION)
 
 DOTNET_REVISION ?= 1
@@ -94,8 +94,7 @@ $(eval $(call linux_image,rust-trixie,rust,1,trixie,RUST_TRIXIE_REVISION))
 FREEBSD_IMAGES = base dotnet go node24 node26 odin openjdk postgres rust security
 IMAGES = $(FREEBSD_IMAGES) $(LINUX_IMAGES)
 WORKFLOW_FILE ?= .forgejo/workflows/publish.yml
-image_targets = $(foreach action,build push publish,$(addprefix $(action)-,$(IMAGES))) \
-	$(addprefix index-,$(LINUX_IMAGES))
+image_targets = $(foreach action,build push publish index,$(addprefix $(action)-,$(IMAGES)))
 image_action = $(firstword $(subst -, ,$*))
 image_name = $(patsubst $(image_action)-%,%,$*)
 
@@ -110,20 +109,21 @@ run_image = IMAGE_NAME='$(1)' IMAGE_REPO='$(call image_repo,$(1))' IMAGE_TAG='$(
 	IMAGE_OS='$(call image_os,$(1))' BASE_REF='$(BASE_REF)' BASE_SOURCE='$(BASE_SOURCE)' \
 	sh $(call image_os,$(1))/images.sh $(2)
 
-.PHONY: all help login check-tools list-images list-linux-images build build-base-arm64 publish publish-existing ci-matrix ci-validate check-workflow \
+.PHONY: all help login check-tools list-images list-linux-images build publish publish-existing index upstream-digest ci-matrix ci-validate check-workflow \
 	$(image_targets) $(addprefix tag-,$(IMAGES)) $(addprefix ci-target-,$(IMAGES))
 all: build
 help:
 	@echo "GNU make is required (gmake on FreeBSD)."
-	@echo "build: build base, then the other FreeBSD images against that local base"
-	@echo "build-NAME: build one image (FreeBSD: amd64 and arm64; Linux: host architecture)"
-	@echo "build-base-arm64: build and test the base image for freebsd/arm64 locally"
-	@echo "publish: build and publish missing FreeBSD releases, base first"
-	@echo "publish-existing: publish missing FreeBSD releases from complete local indexes"
-	@echo "push-NAME: build and publish one image; fail if its release already exists"
-	@echo "publish-NAME: build and publish one image if its release is missing"
-	@echo "  (Linux: push the host architecture as RELEASE-ARCH, reusing an already pushed one)"
-	@echo "index-NAME: combine a Linux image's pushed amd64 and arm64 images into its release"
+	@echo "build: build base, then the other FreeBSD images against that local base (host architecture)"
+	@echo "build-NAME: build one image for the host architecture as RELEASE-ARCH"
+	@echo "publish: publish missing FreeBSD base and images for the host architecture, indexing base first"
+	@echo "publish-existing: publish missing FreeBSD RELEASE-ARCH images from local storage"
+	@echo "push-NAME: build and push the host architecture as RELEASE-ARCH; fail if the release exists"
+	@echo "publish-NAME: like push-NAME, but skip an existing release"
+	@echo "  (an already pushed RELEASE-ARCH is reused)"
+	@echo "index-NAME: combine an image's pushed amd64 and arm64 images into its release"
+	@echo "index: run index-NAME for every FreeBSD image"
+	@echo "upstream-digest: print the upstream FreeBSD toolchain index digest for the base"
 	@echo "check-tools: verify Podman and Skopeo access"
 	@echo "login: authenticate using REGISTRY_USER and REGISTRY_TOKEN"
 	@echo "list-images: list the image names ($(IMAGES))"
@@ -144,12 +144,15 @@ check-tools:
 
 build: build-base
 	@$(MAKE) BASE_SOURCE=local $(addprefix build-,$(filter-out base,$(FREEBSD_IMAGES)))
-build-base-arm64:
-	@$(call run_image,base,build-base-arm64)
+upstream-digest:
+	@$(call run_image,base,upstream-digest)
 $(image_targets): %:
 	@$(call run_image,$(image_name),$(if $(filter publish,$(image_action)),publish-if-missing,$(image_action)))
 publish: publish-base
+	@$(MAKE) --no-print-directory index-base
 	@$(MAKE) -k $(addprefix publish-,$(filter-out base,$(FREEBSD_IMAGES)))
+index:
+	@$(MAKE) -k $(addprefix index-,$(FREEBSD_IMAGES))
 publish-existing: check-tools
 	@set -e; $(foreach image,$(FREEBSD_IMAGES),$(call run_image,$(image),publish-existing);)
 
