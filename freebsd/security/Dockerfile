@@ -30,9 +30,15 @@ RUN git clone --depth 1 --branch "v${SEMGREP_VERSION}" https://github.com/semgre
 RUN perl -0pi -e 's/(   bos\n)/$1   rresult\n/' libs/commons/dune
 RUN perl -0pi -e 's/(    ambient-context-lwt\n)/$1    ambient-context\n/' libs/telemetry/dune
 
+# Base v0.17.3 can enable the x86-only -mpopcnt flag on FreeBSD arm64.
+COPY base-mpopcnt.patch /tmp/base-mpopcnt.patch
+
 RUN opam init --bare --yes --disable-sandboxing \
     && opam switch create semgrep ocaml-base-compiler.5.3.0 --yes \
     && eval "$(opam env)" \
+    && opam source --dir=/tmp/ocaml-base base.v0.17.3 \
+    && patch -d /tmp/ocaml-base -p1 < /tmp/base-mpopcnt.patch \
+    && opam pin add --yes --no-action --kind=path base.v0.17.3 /tmp/ocaml-base \
     && opam pin add --yes --no-action cohttp 6.1.0 \
     && opam pin add --yes --no-action cohttp-eio 6.1.0 \
     && opam pin add --yes --no-action cohttp-lwt 6.1.0 \
